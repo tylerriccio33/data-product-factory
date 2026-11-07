@@ -1,7 +1,8 @@
-"""Generators for new projects, products, plugins, and CI wiring."""
+"""Generators for new projects, products, and plugins."""
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from dpf.errors import FactoryError
@@ -18,7 +19,6 @@ environments:
     as_of: "2025-01-01T00:00:00"
   prod:
     catalog: lake
-    require_release: true
 """
 
 PRODUCT_YAML = """\
@@ -56,64 +56,37 @@ README = """\
 """
 
 PLUGIN = '''\
-"""Plugin {name}. Enable it in factory.yaml under plugins: [{{path: plugins/{name}.py}}]."""
+"""Plugin {name}. A lint rule that runs for every model inside the sql.lint gate."""
 
-from dpf.plugins import Gate, GateContext, LintContext, PluginRegistry, RuleDoc, Severity
+from dpf.plugins import LintContext, PluginRegistry, RuleDoc, Severity
 
 DPF_API_VERSION = 1
 
 
-class ExampleGate(Gate):
-    """Run it by adding `- uses: {name}.example` to a pipeline stage in factory.yaml."""
-
-    id = "{name}.example"
-    summary = "Describe what this gate proves"
-
-    def run(self, ctx: GateContext):
-        if not ctx.product.tags:
-            yield ctx.finding("{upper}001", "Products should have tags", Severity.WARNING)
-
-
-def example_rule(ctx: LintContext):
-    """Runs for every model, inside the sql.lint gate."""
-    return []
+def model_has_comment(ctx: LintContext):
+    """Every model starts with a `--` comment saying what it computes."""
+    if not ctx.model.sql.lstrip().startswith("--"):
+        yield ctx.finding(
+            "{upper}001",
+            f"Model {{ctx.model.name}} has no leading comment",
+            Severity.WARNING,
+            line=1,
+            hint="Start the file with a `--` comment saying what the model computes.",
+        )
 
 
 def register(registry: PluginRegistry, options: dict) -> None:
-    registry.add_gate(ExampleGate)
     registry.add_lint_rule(
-        "{name}.example_rule",
-        example_rule,
-        RuleDoc("{upper}001", "Explain the rule", "Why it matters.", "How to fix it."),
+        "{name}.model_has_comment",
+        model_has_comment,
+        RuleDoc(
+            "{upper}001",
+            "A model has no leading comment",
+            "Models are read far more than written.",
+            "Add a leading `--` comment.",
+        ),
     )
 '''
-
-GITHUB_WORKFLOW = """\
-name: data-products
-on:
-  pull_request:
-  push:
-    branches: [main]
-jobs:
-  verify:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      security-events: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-      - run: uv sync
-      - name: Annotate the pull request
-        run: uv run dpf verify --format github
-        continue-on-error: true
-      - name: Verify every product
-        run: uv run dpf verify --format sarif --output dpf.sarif
-      - uses: github/codeql-action/upload-sarif@v3
-        if: always()
-        with:
-          sarif_file: dpf.sarif
-"""
 
 
 def _write_new(path: Path, content: str) -> None:
@@ -123,16 +96,25 @@ def _write_new(path: Path, content: str) -> None:
     path.write_text(content)
 
 
-def init_project(directory: Path, name: str) -> None:
-    _write_new(directory / "factory.yaml", FACTORY_YAML.format(name=name))
+_IDENTIFIER = re.compile(r"^[a-z][a-z0-9_]*$")
+
+
+def _check_name(name: str) -> None:
+    if not _IDENTIFIER.match(name):
+        raise FactoryError(f"{name!r} must match [a-z][a-z0-9_]*")
+
+
+def init_project(directory: Path, project_name: str) -> None:
+    _write_new(directory / "factory.yaml", FACTORY_YAML.format(name=project_name))
     (directory / "products").mkdir(parents=True, exist_ok=True)
     (directory / "catalogs").mkdir(parents=True, exist_ok=True)
     gitignore = directory / ".gitignore"
     if not gitignore.exists():
-        gitignore.write_text(".dpf/\ntarget/\n")
+        gitignore.write_text("target/\n")
 
 
 def new_product(products_dir: Path, name: str) -> Path:
+    _check_name(name)
     directory = products_dir / name
     if directory.exists():
         raise FactoryError(f"Product {name} already exists at {directory}")
@@ -144,12 +126,7 @@ def new_product(products_dir: Path, name: str) -> Path:
 
 
 def new_plugin(root: Path, name: str) -> Path:
+    _check_name(name)
     path = root / "plugins" / f"{name}.py"
     _write_new(path, PLUGIN.format(name=name, upper=name.upper()))
-    return path
-
-
-def write_github_workflow(root: Path) -> Path:
-    path = root / ".github" / "workflows" / "data-products.yml"
-    _write_new(path, GITHUB_WORKFLOW)
     return path

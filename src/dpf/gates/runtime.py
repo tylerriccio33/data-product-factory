@@ -10,8 +10,6 @@ from pydantic import BaseModel, ConfigDict
 from dpf.findings import Finding, GateOutcome
 from dpf.plugins.api import CoreGateContext, Gate, RuleDoc
 from dpf.runtime import RuntimeUnavailableError, create_engine
-from dpf.runtime.duckdb_engine import duckdb_version
-from dpf.runtime.fixtures import fixtures_hash
 from dpf.runtime.runner import run_product
 
 
@@ -24,13 +22,6 @@ class DuckDbRuntimeGate(Gate):
     id = "runtime.duckdb"
     summary = "Run setup, build, and every check on DuckDB with fixtures; publish only if clean"
     Config = RuntimeConfig
-
-    def extra_inputs(self, ctx: CoreGateContext) -> object:
-        return {
-            "fixtures": fixtures_hash(ctx.project, ctx.project.closure_sources(ctx.product.name)),
-            "duckdb": duckdb_version(),
-            "fixtures_dir": ctx.project.config.fixtures_dir,
-        }
 
     def run(self, ctx: CoreGateContext) -> GateOutcome | Iterator[Finding]:
         try:
@@ -92,7 +83,7 @@ RUNTIME_RULE_DOCS = [
         "A generated check returned violating rows on the fixtures",
         "An ERROR check blocks publish; a warning check is reported and does not.",
         "Fix the model or the contract, or the fixture if it is unrealistic. "
-        "Run `dpf run PRODUCT` to see sample rows.",
+        "Run `dpf test PRODUCT` to see sample rows.",
     ),
     RuleDoc(
         "RUNTIME005",

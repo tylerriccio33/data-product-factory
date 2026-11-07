@@ -19,7 +19,7 @@ from pydantic import BaseModel
 
 from dpf.errors import PluginError
 from dpf.findings import Finding, GateResult, Severity
-from dpf.hashing import digest, hash_file
+from dpf.hashing import digest
 from dpf.plugins.api import (
     API_VERSION,
     ArtifactGenerator,
@@ -60,8 +60,6 @@ class Registry:
     hooks: list[Registered[tuple[PipelineEvent, Callable[[Any], None]]]] = field(
         default_factory=list
     )
-    # Plugin name -> content identity, mixed into every fingerprint.
-    plugin_identities: dict[str, str] = field(default_factory=dict)
     current_plugin: str = "builtin"
     allow_override: bool = False
 
@@ -194,10 +192,6 @@ class Registry:
                     )
                 )
         return warnings
-
-    @property
-    def identity(self) -> str:
-        return digest(self.plugin_identities)
 
 
 class PluginRegistry:
@@ -344,12 +338,10 @@ def _check_module_imports(module: ModuleType, name: str) -> None:
 
 def load_registry(config: FactoryConfig, root: Path) -> Registry:
     """Builtins first, then installed entry points, then plugins named in factory.yaml."""
-    from dpf import __version__
     from dpf.builtin import register_builtins
 
     registry = Registry()
     register_builtins(registry)
-    registry.plugin_identities["builtin"] = __version__
 
     if config.entry_points:
         for entry_point in importlib.metadata.entry_points(group=ENTRY_POINT_GROUP):
@@ -360,8 +352,6 @@ def load_registry(config: FactoryConfig, root: Path) -> Registry:
                 raise PluginError(f"Plugin {name!r} failed to import: {exc}") from exc
             _check_module_imports(module, name)
             _invoke(module, name, registry, {})
-            dist = entry_point.dist
-            registry.plugin_identities[name] = dist.version if dist else "unknown"
 
     for plugin in config.plugins:
         registry.allow_override = plugin.override
@@ -372,7 +362,6 @@ def load_registry(config: FactoryConfig, root: Path) -> Registry:
             name = plugin.path
             check_plugin_imports(path, name)
             module = _load_file_plugin(path, name)
-            identity = hash_file(path)
         elif plugin.module:
             name = plugin.module
             try:
@@ -380,11 +369,8 @@ def load_registry(config: FactoryConfig, root: Path) -> Registry:
             except ImportError as exc:
                 raise PluginError(f"Plugin {name!r} failed to import: {exc}") from exc
             _check_module_imports(module, name)
-            source = getattr(module, "__file__", None)
-            identity = hash_file(Path(source)) if source else name
         else:
             raise PluginError("Each plugin in factory.yaml needs a path or a module")
         _invoke(module, name, registry, plugin.options)
-        registry.plugin_identities[name] = digest([identity, plugin.options])
     registry.allow_override = False
     return registry

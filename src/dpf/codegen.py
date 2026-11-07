@@ -471,7 +471,7 @@ def verify_bundle(directory: Path) -> list[str]:
     """Problems with a bundle on disk: missing files, or edits since it was generated."""
     manifest_path = directory / MANIFEST
     if not manifest_path.is_file():
-        return [f"{manifest_path} does not exist; run `dpf compile`"]
+        return [f"{manifest_path} does not exist; run `dpf sync`"]
     manifest = json.loads(manifest_path.read_text())
     problems = []
     for path, expected in manifest["files"].items():

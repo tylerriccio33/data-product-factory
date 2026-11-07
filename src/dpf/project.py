@@ -5,7 +5,6 @@ Malformed products never raise: they become findings, so one run can report ever
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
@@ -24,11 +23,9 @@ from dpf.models import (
     SourceCatalog,
     SourceTable,
     Waiver,
-    parse_semver,
 )
 from dpf.plugins.registry import Registry, load_registry
 
-REVIEWS_DIR = "reviews"
 WAIVERS_FILE = "waivers.yaml"
 
 
@@ -55,14 +52,11 @@ class Product:
         return self.root / self.rel_dir
 
     def source_files(self) -> list[Path]:
-        """Files that define the product. Reviews and waivers sit on top and are excluded."""
-        excluded = {REVIEWS_DIR}
+        """Files that define the product. Waivers sit on top and are excluded."""
         return sorted(
             path
             for path in self.directory.rglob("*")
-            if path.is_file()
-            and path.name != WAIVERS_FILE
-            and not excluded.intersection(path.relative_to(self.directory).parts)
+            if path.is_file() and path.name != WAIVERS_FILE
         )
 
 
@@ -94,7 +88,7 @@ def _parse[T: BaseModel](
                 severity=Severity.ERROR,
                 message=f"Required file is missing: {rel}",
                 file=rel,
-                hint="Run `dpf new product <name>` to see the expected layout.",
+                hint="Run `dpf init <name>` to see the expected layout.",
             )
         )
         return None
@@ -187,7 +181,7 @@ class Project:
         product = self.products.get(name)
         if not product:
             return []
-        return [d.product for d in product.spec.consumes.products if d.product in self.products]
+        return [d for d in product.spec.consumes.products if d in self.products]
 
     @cached_property
     def _order_and_cycles(self) -> tuple[list[str], list[str]]:
@@ -274,43 +268,7 @@ class Project:
             }
         )
 
-    def project_hash(self) -> str:
-        """Identity of every product, for gates that look across the whole dependency graph."""
-        return digest({name: self.closure_hash(name) for name in sorted(self.products)})
-
-    # --- Releases --------------------------------------------------------------------------
-
-    @property
-    def releases_dir(self) -> Path:
-        return self.root / self.config.releases_dir
-
-    def release_versions(self, name: str) -> list[str]:
-        directory = self.releases_dir / name
-        if not directory.is_dir():
-            return []
-        versions = [p.name for p in directory.iterdir() if (p / "manifest.json").is_file()]
-        return sorted(versions, key=parse_semver)
-
-    def release_manifest(self, name: str, version: str) -> dict[str, Any] | None:
-        path = self.releases_dir / name / version / "manifest.json"
-        return json.loads(path.read_text()) if path.is_file() else None
-
-    def baseline_version(self, name: str, version: str) -> str | None:
-        """The newest release older than version. Same-version releases are not a baseline,
-        so cutting a release cannot invalidate the evidence or reviews behind it."""
-        current = parse_semver(version)
-        older = [v for v in self.release_versions(name) if parse_semver(v) < current]
-        return older[-1] if older else None
-
-    def released_contract(self, name: str, version: str) -> Contract | None:
-        path = self.releases_dir / name / version / "contract.yaml"
-        return Contract.model_validate(_load_yaml(path)) if path.is_file() else None
-
     # --- State locations -------------------------------------------------------------------
-
-    @property
-    def state_dir(self) -> Path:
-        return self.root / ".dpf"
 
     def target_dir(self, env: str) -> Path:
         return self.root / "target" / env

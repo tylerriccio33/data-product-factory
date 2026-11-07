@@ -31,7 +31,7 @@ way, so prefix yours (`bank.`, `BANK001`).
 
 | Extension point | You implement | You register with | It must guarantee |
 | --- | --- | --- | --- |
-| Gate | Subclass `Gate`: `id`, `run(ctx: GateContext) -> GateOutcome \| Iterable[Finding]`, optional `Config`, `kind`, `scope`, `extra_inputs` | `add_gate(GateClass)` | Same inputs, same findings (for `kind = DETERMINISTIC`). Reads only `ctx` and files under the project root. No side effects. A raise becomes `ERRORED` (`GATE000`), not a crash. |
+| Gate | Subclass `Gate`: `id`, `run(ctx: GateContext) -> GateOutcome \| Iterable[Finding]`, optional `Config`, `kind` | `add_gate(GateClass)` | Same inputs, same findings (for `kind = DETERMINISTIC`). Reads only `ctx` and files under the project root. No side effects. A raise becomes `ERRORED` (`GATE000`), not a crash. |
 | Lint rule | `fn(LintContext) -> Iterable[Finding]` | `add_lint_rule(rule_id, fn, doc=None)` | Pure and deterministic, one call per model. |
 | Rule docs | `RuleDoc(id, summary, explanation, fix)` | `add_rule_doc(doc)` | One doc per rule id; a repeat needs `override`. |
 | Catalog adapter | `fn(name, options, root) -> SourceCatalog` | `add_catalog_adapter(name, fn)` | Deterministic for the same files; read-only. |
@@ -75,7 +75,7 @@ Everything below is covered by `API_VERSION`; the sqlglot tree in `model.ast` is
 | `PlanInfo` (`ctx.plan()`) | `env`, `models` (in build order, each with `rendered_sql`), `setup_statements`, `build_statements`, `publish_statements`, `checks`, `core_files` (`01_`-`04_`), and name resolution: `published_name`, `staging_name`, `intermediate_name`, `source_name` |
 | `SourceInfo` | `name`, `physical`, `kind`, `modeled`, `description`, `primary_key`, `freshness_sla`, `stream` (`event_time`, `allowed_lateness`), `columns` (with `tags`) |
 | `GrainProof` | `output`, `grain`, `proven` (False means no proof was found, not that the grain is wrong), `provable_keys` |
-| `RunSummary` | What hooks and reporters get: `profile`, `exit_code`, `results`, `load_findings`, `next_actions`, `warnings`, `for_product(name)` |
+| `RunSummary` | What hooks and reporters get: `exit_code`, `results`, `load_findings`, `warnings`, `for_product(name)` |
 
 **Comments and grep.** `model.comments` returns every comment with `line`, `column`, `text` and
 `kind`. `model.grep(regex)` returns `GrepMatch(line, column, text, line_text, region)` where `region`
@@ -88,9 +88,8 @@ starts.
 `ctx.finding(rule, message, node=node)` on a `LintContext` uses it. Pass `line=` to override.
 
 **Files.** `read_text` and `list_files` work on anything under the project root and raise
-`PluginError` for a path that escapes it (`..`, absolute paths, symlinks out). `.git`, `.dpf`,
-`.venv` and `__pycache__` are skipped by `list_files`. A gate that reads a file the factory does not
-model should return its hash from `extra_inputs`, so `dpf prove` notices when it changes.
+`PluginError` for a path that escapes it (`..`, absolute paths, symlinks out). `.git`,
+`.venv` and `__pycache__` are skipped by `list_files`.
 
 **Plan and bundle.** `plan.core_files` is the four generated SQL files. `GateContext.bundle()` is the
 complete bundle, artifacts included. An artifact generator cannot see the bundle it contributes to
@@ -100,8 +99,7 @@ complete bundle, artifacts included. An artifact generator cannot see the bundle
 PII report are computed the first time something asks for them.
 
 **Not exposed.** Expression-level type inference (the built-in `integer_division` rule uses it;
-`model.types` covers output columns only), the `qualified` AST, review packets and verdicts, release
-manifests, and the evidence files.
+`model.types` covers output columns only), the `qualified` AST, and the manifests.
 
 ## The five forms
 
@@ -119,8 +117,8 @@ plugins:
 
 The file is imported directly. It must define `DPF_API_VERSION = 1` and
 `register(registry, options)`. `options` is the dict from `factory.yaml`. Scaffold one with
-`dpf plugins new <name>`, which writes `plugins/<name>.py` with an example gate and lint rule
-(you still add it to `factory.yaml` yourself).
+`dpf init --plugin <name>`, which writes `plugins/<name>.py` with a working lint rule (it flags every
+model with no leading comment) and prints the `plugins:` entry to add to `factory.yaml`.
 
 ### 2. Importable module (`module`)
 
@@ -156,7 +154,6 @@ pipeline, with `uses: command`. From the banking example:
   with:
     run: [python3, tools/check_owner.py]
     format: dpf
-    inputs: [tools/check_owner.py]
 ```
 
 `with` options:
@@ -165,7 +162,6 @@ pipeline, with `uses: command`. From the banking example:
 | --- | --- | --- |
 | `run` | required | argv list, or a string split with `shlex`. No shell is used. The command runs from the project root. |
 | `format` | `dpf` | `dpf`, `sarif`, or `exit-code`. |
-| `inputs` | `[]` | Project files the answer depends on, including the tool itself. Their hashes are recorded in evidence, so `dpf prove` notices when they change. |
 | `timeout_seconds` | `120` | A timeout produces an `EXT002` finding. |
 | `rule` | `EXT001` | Rule ID for `exit-code` failures, and the default for findings that omit `rule`. |
 
@@ -257,7 +253,7 @@ def register(registry: PluginRegistry, options: dict) -> None:
 | --- | --- | --- |
 | `add_gate(GateClass)` | A pipeline gate | Use it in the pipeline with `uses: <id>`. |
 | `add_lint_rule(rule_id, fn, doc=None)` | A SQL lint rule | `fn(LintContext) -> Iterable[Finding]`, run per model inside `sql.lint`. `rule_id` is the registry key (e.g. `bank.no_sensitive_names`); the finding's `rule` is separate. An optional `RuleDoc` is registered too. |
-| `add_rule_doc(RuleDoc)` | Docs for `dpf explain` | `RuleDoc(id, summary, explanation="", fix="")`. |
+| `add_rule_doc(RuleDoc)` | Docs for a rule (`docs/RULES.md`) | `RuleDoc(id, summary, explanation="", fix="")`. |
 | `add_catalog_adapter(name, adapter)` | A source catalog adapter | `adapter(name, options, root) -> SourceCatalog`. Used by `catalogs: {x: {adapter: name, ...}}`; the extra keys are passed as `options`. Built-in: `yaml`. |
 | `add_reporter(name, fn)` | An output format | `fn(RunSummary) -> str`, selected with `--format name`. Built-in: `text`, `json`, `sarif`, `junit`, `github`. |
 | `add_artifact(name, generator)` | A bundle file generator | `generator(ArtifactContext) -> {relative path: content}`. Enable with `artifacts: [catalog, docs, name]` in `factory.yaml`. |
@@ -266,8 +262,7 @@ def register(registry: PluginRegistry, options: dict) -> None:
 
 ## Writing a gate
 
-`run` returns either an iterable of `Finding` or a `GateOutcome(findings, metrics, status,
-next_action)`. A gate runs once per product. If `run` raises, the gate is recorded as `errored`
+`run` returns either an iterable of `Finding` or a `GateOutcome(findings, metrics, status)`. A gate runs once per product. If `run` raises, the gate is recorded as `errored`
 with a `GATE000` finding, and the factory continues.
 
 Gate class attributes:
@@ -275,25 +270,22 @@ Gate class attributes:
 | Attribute | Default | Meaning |
 | --- | --- | --- |
 | `id` | required | The name used in `uses:`. |
-| `summary` | `""` | Shown by `dpf plugins list`. |
-| `kind` | `GateKind.DETERMINISTIC` | `DETERMINISTIC` (pure function of its inputs), `AGENTIC` (outside judgement, evidence checked), or `EXTERNAL` (may not be reproducible). |
-| `scope` | `InputScope.CLOSURE` | What evidence covers: `CLOSURE` is the product, its upstream products, and their source schemas; `PROJECT` is every product (for gates that look at consumers). |
+| `summary` | `""` | Describes the gate. |
+| `kind` | `GateKind.DETERMINISTIC` | `DETERMINISTIC` (pure function of its inputs), `AGENTIC` (outside judgement), or `EXTERNAL` (may not be reproducible). |
 | `Config` | `EmptyConfig` | A pydantic model validating the gate's `with:` block. Use `extra="forbid"`. Validated for the whole pipeline before anything runs. |
-| `extra_inputs(ctx)` | `None` | Method. Return anything else the answer depends on (a JSON-able value), such as the hash of a file under the project root. It goes into evidence. |
 
 A lint rule is a function instead of a gate: `fn(ctx: LintContext)` yields `Finding`s and runs
 inside `sql.lint`. `ctx.model.ast` is the parsed statement.
 
 ## Pipeline configuration
 
-By default the pipeline is the built-in `static` and `review` stages (see [RULES.md](RULES.md)).
+By default the pipeline is the built-in `static` stage (see [RULES.md](RULES.md)).
 Define `pipeline:` in `factory.yaml` to replace it entirely, as the banking example does.
 
 ```yaml
 pipeline:
   profiles:
-    fast: [static, policy]          # used by `dpf check`
-    full: [static, policy, review]  # used by `dpf verify`, `review status`, `release`
+    fast: [static, policy]          # optional: the stages `dpf lint` runs (default: all)
   stages:
     - name: static
       continue_on_failure: false    # default; a failed stage holds back later stages
@@ -310,7 +302,6 @@ pipeline:
           id: review.fair_lending
           needs: [review.adversarial]
           tags: [model-input]
-          severity: {REVIEW009: warning}
           allow_failure: false
           with: {rubric: fair_lending}
 ```
@@ -322,7 +313,7 @@ Gate entries:
 | `uses` | Registered gate ID. |
 | `id` | Unique ID for this entry. Defaults to `uses`. Required when the same gate appears twice (duplicate IDs are a config error). |
 | `with` | Config for the gate's `Config` model. Unknown keys are errors. |
-| `needs` | IDs of earlier entries. If one failed, errored, is pending, or is blocked, this one is `blocked` and not run. Must refer to an earlier gate. |
+| `needs` | IDs of earlier entries. If one failed, errored, or is blocked, this one is `blocked` and not run. Must refer to an earlier gate. |
 | `severity` | `{RULE: error\|warning\|info}` overrides, applied after caching. |
 | `products` | Only run for these product names. |
 | `tags` | Only run for products with at least one of these tags in `product.yaml`. |
@@ -330,30 +321,10 @@ Gate entries:
 
 Stages run in order for each product. If a gate in a stage fails or errors and the stage has
 `continue_on_failure: false` (the default), gates in later stages are `blocked`. `continue_on_failure:
-true` lets later stages run. Profiles map a name to a list of stages. `fast` is used by `dpf check`
-and `full` by `dpf verify`; if `full` is not defined it means all stages. Using a profile that names
-an unknown stage is a config error, exit 2.
+true` lets later stages run. If `profiles.fast` is defined, `dpf lint` runs only the stages it lists;
+otherwise it runs every stage. A profile naming an unknown stage is a config error, exit 2.
 
-Gate config, unknown gate IDs, and bad `needs` are validated before anything runs. `dpf plugins list`
-prints the resulting pipeline.
+`review.agent` is a stub: it checks that its rubric exists (`with: {rubric: <id>}`) and reports a
+skipped result (`REVIEW001`, info). It never passes and never fails a run.
 
-## Plugins and evidence
-
-`dpf verify` records, per gate, a fingerprint of everything its answer depends on: the gate id, the
-validated `with` config, the identity of its inputs for its `scope`, `extra_inputs`, the
-environment, the toolchain (dpf and sqlglot versions), and the identity of the plugins in the
-registry. `dpf prove` recomputes them and reports any gate whose inputs changed. There is no result
-cache: every run executes every gate.
-
-Plugin identity is mixed into every gate's fingerprint:
-
-- `path` plugin: hash of the file, plus its `options`. Helper files it imports are not hashed.
-- `module` plugin: hash of the module's own source file, plus `options`. Same limit.
-- entry point: the installed distribution's version only. A local edit to an installed package
-  that keeps its version is not noticed. Options are not used.
-- built-ins: the dpf version.
-
-So editing a plugin file, changing its `options`, adding or removing a plugin, or upgrading dpf or
-sqlglot makes recorded evidence fail `dpf prove`. Changing only `severity` or waivers does not,
-since policy is applied after the gate runs. If a gate depends on files outside the product or the
-plugin, return their hashes from `extra_inputs`. The `command` gate does this for its `inputs`.
+Gate config, unknown gate IDs, and bad `needs` are validated before anything runs.

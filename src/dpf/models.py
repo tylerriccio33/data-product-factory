@@ -79,14 +79,9 @@ class SourceCatalog(Strict):
 # --- Data products -------------------------------------------------------------------------
 
 
-class ProductDependency(Strict):
-    product: str
-    major: int
-
-
 class Consumes(Strict):
     sources: list[str] = Field(default_factory=list)
-    products: list[ProductDependency] = Field(default_factory=list)
+    products: list[str] = Field(default_factory=list)
 
 
 class UseCase(Strict):
@@ -200,8 +195,6 @@ class EnvironmentConfig(Strict):
     source_catalogs: dict[str, str] = Field(default_factory=dict)
     # Pinned logical clock, or "now" to use the cluster's clock when the bundle runs.
     as_of: str = "now"
-    # Refuse to generate anything that does not match a released manifest.
-    require_release: bool = False
 
 
 class GateConfig(Strict):
@@ -246,7 +239,6 @@ class PluginConfig(Strict):
 class FactoryConfig(Strict):
     name: str
     products_dir: str = "products"
-    releases_dir: str = "releases"
     # Source-table test data for the local runtime: <fixtures_dir>/<catalog>/<table>.csv
     fixtures_dir: str = "fixtures"
     catalogs: dict[str, CatalogConfig] = Field(default_factory=dict)

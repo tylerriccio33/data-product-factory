@@ -8,13 +8,12 @@ import subprocess
 from collections.abc import Iterable
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from dpf.codegen import bundle_dir, write_bundle
 from dpf.codegen import compile_product as _compile
 from dpf.codegen import render_bundle as _render
 from dpf.findings import Finding, GateKind, GateOutcome, Severity
-from dpf.hashing import digest, hash_file
 from dpf.plugins.api import CoreGateContext, Gate
 
 
@@ -24,9 +23,6 @@ class CommandConfig(BaseModel):
     run: list[str] | str
     # dpf: JSON with a findings list. sarif: any SARIF 2.1 tool. exit-code: non-zero fails.
     format: Literal["dpf", "sarif", "exit-code"] = "dpf"
-    # Declare true to opt into caching and to have evidence treat results as reproducible.
-    # Project files this tool's answer depends on, normally including the tool itself.
-    inputs: list[str] = Field(default_factory=list)
     timeout_seconds: int = 120
     rule: str = "EXT001"
 
@@ -56,11 +52,6 @@ class CommandGate(Gate):
     summary = "Run any external tool as a gate, reading dpf JSON, SARIF, or an exit code"
     kind = GateKind.EXTERNAL
     Config = CommandConfig
-
-    def extra_inputs(self, ctx: CoreGateContext) -> object:
-        return digest(
-            {path: hash_file(ctx.project.root / path) for path in sorted(ctx.config.inputs)}
-        )
 
     def _payload(self, ctx: CoreGateContext) -> dict[str, Any]:
         lineage = {

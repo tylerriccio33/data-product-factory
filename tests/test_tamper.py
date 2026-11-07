@@ -106,13 +106,6 @@ def _drop_use_case(document: dict) -> None:
     document["use_cases"] = document["use_cases"][:1]
 
 
-def _bump(version: str) -> Callable[[dict], None]:
-    def change(document: dict) -> None:
-        document["version"] = version
-
-    return change
-
-
 def _break_check(document: dict) -> None:
     check = outputs(document)["customer_profile"]["checks"][0]
     check["sql"] = check["sql"].replace("WHERE card_limit > 0", "WHERE nonexistent_col > 0")
@@ -594,7 +587,6 @@ CASES = [
             "SELECT customer_id, nope_col,",
         ),
     ),
-    Case("CONSUMER001", _product_yaml("customer_intel", _bump("2.0.0"))),
     Case(
         "CONSUMER002",
         _contract("customer_intel", _drop_column("customer_profile", "deposit_balance")),
@@ -678,7 +670,6 @@ def test_tamper_table_covers_every_required_rule() -> None:
         "DOC004",
         "DOC005",
         "DOC010",
-        "CONSUMER001",
         "CONSUMER002",
         "BANK001",
         "BANK002",

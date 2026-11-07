@@ -30,13 +30,6 @@ if TYPE_CHECKING:
 API_VERSION = 1
 
 
-class InputScope(StrEnum):
-    """What can change a gate's answer. It decides what its evidence covers."""
-
-    CLOSURE = "closure"  # this product, its upstream products, and their source schemas
-    PROJECT = "project"  # every product, for gates that look at consumers
-
-
 class EmptyConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -76,13 +69,7 @@ class Gate(ABC):
     id: ClassVar[str]
     summary: ClassVar[str] = ""
     kind: ClassVar[GateKind] = GateKind.DETERMINISTIC
-    scope: ClassVar[InputScope] = InputScope.CLOSURE
     Config: ClassVar[type[BaseModel]] = EmptyConfig
-
-    def extra_inputs(self, ctx: Any) -> Any:
-        """Anything else this gate's answer depends on, such as files outside the product.
-        Recorded in evidence, so `dpf prove` notices when it changes."""
-        return None
 
     @abstractmethod
     def run(self, ctx: Any) -> GateOutcome | Iterable[Finding]:
@@ -92,7 +79,7 @@ class Gate(ABC):
 
 @dataclass(frozen=True)
 class RuleDoc:
-    """Powers `dpf explain <rule>`. Every rule should tell an agent how to fix it."""
+    """Powers the rule reference in docs/RULES.md. Every rule should tell an agent how to fix it."""
 
     id: str
     summary: str

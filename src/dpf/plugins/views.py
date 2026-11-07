@@ -221,7 +221,6 @@ class EnvironmentInfo:
     schema_prefix: str
     source_catalogs: Mapping[str, str]
     as_of: str
-    require_release: bool
 
 
 # --- Queries and the plan ------------------------------------------------------------------------
@@ -344,7 +343,7 @@ class ProductInfo:
     sla: SlaInfo
     models: Mapping[str, ModelInfo]  # in dependency order
     consumed_sources: tuple[str, ...]  # `catalog.table`, as declared
-    consumed_products: Mapping[str, int]  # upstream product -> pinned major version
+    consumed_products: tuple[str, ...]  # upstream products
     # model -> column -> terminal source or product columns ("table.column")
     lineage: Mapping[str, Mapping[str, tuple[str, ...]]]
     _grain: Callable[[], tuple[GrainProof, ...]] = field(repr=False)
@@ -420,9 +419,9 @@ class ProjectInfo:
 
     def list_files(self, pattern: str = "**/*") -> tuple[str, ...]:
         """Files under the project root matching a glob, as sorted posix paths relative to it.
-        `.git`, `.dpf`, `.venv` and `__pycache__` are skipped."""
+        `.git`, `.venv` and `__pycache__` are skipped."""
         root = self.root.resolve()
-        skipped = {".git", ".dpf", ".venv", "__pycache__"}
+        skipped = {".git", ".venv", "__pycache__"}
         if Path(pattern).is_absolute() or ".." in Path(pattern).parts:
             raise PluginError(f"Pattern {pattern!r} is outside the project root")
         return tuple(
@@ -520,11 +519,9 @@ def node_line(node: exp.Expression, default: int | None = None) -> int | None:
 class RunSummary:
     """What a hook or reporter sees of a finished run."""
 
-    profile: str
     exit_code: int
     results: tuple[GateResult, ...]
     load_findings: tuple[Finding, ...]
-    next_actions: tuple[str, ...]
     # Problems with the run itself, such as a hook that raised (HOOK001). They never change
     # `exit_code`.
     warnings: tuple[Finding, ...]

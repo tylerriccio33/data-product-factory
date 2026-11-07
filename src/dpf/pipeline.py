@@ -9,22 +9,18 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
-import sqlglot
 from pydantic import BaseModel, ValidationError
 
-from dpf import __version__
 from dpf.errors import ConfigError
 from dpf.findings import Finding, GateKind, GateOutcome, GateResult, Severity, Status
-from dpf.hashing import digest
 from dpf.models import GateConfig, PipelineConfig, StageConfig
-from dpf.plugins.api import CoreGateContext, Gate, InputScope, PipelineEvent
+from dpf.plugins.api import CoreGateContext, Gate, PipelineEvent
 from dpf.plugins.bridge import gate_context, run_summary
 from dpf.plugins.views import RunSummary
 from dpf.project import Product, Project
 from dpf.sql.analysis import ProductAnalysis, ProjectAnalysis
 
-FAST_PROFILE = "fast"
-FULL_PROFILE = "full"
+LINT_PROFILE = "fast"
 
 
 def default_pipeline() -> PipelineConfig:
@@ -44,29 +40,12 @@ def default_pipeline() -> PipelineConfig:
                     gate("grain.proof", needs=["sql.lint"]),
                     gate("sla.budget"),
                     gate("docs.coverage"),
-                    gate("contract.semver"),
-                    gate("contract.immutable"),
                     gate("contract.consumers"),
                     gate("docs.examples", needs=["sql.lint"]),
                     gate("sql.fluff"),
                 ],
             ),
-            StageConfig(
-                name="review",
-                gates=[
-                    GateConfig(
-                        uses="review.agent", id="review.semantic", with_={"rubric": "semantic"}
-                    ),
-                    GateConfig(
-                        uses="review.agent",
-                        id="review.adversarial",
-                        with_={"rubric": "adversarial"},
-                        needs=["review.semantic"],
-                    ),
-                ],
-            ),
-        ],
-        profiles={FAST_PROFILE: ["static"], FULL_PROFILE: ["static", "review"]},
+        ]
     )
 
 
@@ -82,20 +61,16 @@ class PlannedGate:
     validated: BaseModel
 
 
-def plan_pipeline(project: Project, profile: str = FULL_PROFILE) -> list[PlannedGate]:
-    """Validate the whole pipeline before running anything, so config errors surface first."""
+def plan_pipeline(project: Project) -> list[PlannedGate]:
+    """Validate the whole pipeline before running anything, so config errors surface first.
+
+    Every stage runs, unless factory.yaml defines a `fast` profile: then only its stages do."""
     pipeline = effective_pipeline(project)
     names = {stage.name for stage in pipeline.stages}
-    if profile == FULL_PROFILE and FULL_PROFILE not in pipeline.profiles:
-        selected = names
-    elif profile not in pipeline.profiles:
-        known = ", ".join(sorted(pipeline.profiles)) or "(none)"
-        raise ConfigError(f"Unknown pipeline profile {profile!r}. Defined: {known}")
-    else:
-        selected = set(pipeline.profiles[profile])
-        unknown = selected - names
-        if unknown:
-            raise ConfigError(f"Profile {profile!r} names unknown stages: {sorted(unknown)}")
+    selected = set(pipeline.profiles.get(LINT_PROFILE, names))
+    unknown = selected - names
+    if unknown:
+        raise ConfigError(f"Profile {LINT_PROFILE!r} names unknown stages: {sorted(unknown)}")
 
     planned: list[PlannedGate] = []
     seen: set[str] = set()
@@ -126,36 +101,9 @@ def _applies(config: GateConfig, product: Product) -> bool:
     return config.tags is None or bool(set(config.tags) & set(product.spec.tags))
 
 
-def toolchain() -> dict[str, str]:
-    return {"dpf": __version__, "sqlglot": sqlglot.__version__}
-
-
-def scope_identity(ctx: CoreGateContext, scope: InputScope) -> dict[str, str]:
-    if scope is InputScope.PROJECT:
-        return {"project": ctx.project.project_hash()}
-    return {"closure": ctx.project.closure_hash(ctx.product.name)}
-
-
 def _visible_to(gate: Gate, ctx: CoreGateContext) -> Any:
     """Built-in gates get the factory's own context. Plugin gates get the frozen public view."""
     return ctx if type(gate).__module__.startswith("dpf.") else gate_context(ctx)
-
-
-def fingerprint(planned: PlannedGate, ctx: CoreGateContext) -> str:
-    """Everything a gate's answer depends on. Evidence records it so `dpf prove` sees drift."""
-    gate = planned.gate
-    return digest(
-        {
-            "gate": gate.id,
-            "product": ctx.product.name,
-            "config": planned.validated.model_dump(mode="json"),
-            "inputs": scope_identity(ctx, gate.scope),
-            "extra": gate.extra_inputs(_visible_to(gate, ctx)),
-            "env": ctx.env,
-            "plugins": ctx.project.registry.identity,
-            "toolchain": toolchain(),
-        }
-    )
 
 
 def _normalize(outcome: GateOutcome | Iterable[Finding]) -> GateOutcome:
@@ -206,29 +154,18 @@ class PipelineRun:
     results: list[GateResult] = field(default_factory=list)
     load_findings: list[Finding] = field(default_factory=list)
     warnings: list[Finding] = field(default_factory=list)
-    profile: str = FULL_PROFILE
 
     def for_product(self, product: str) -> list[GateResult]:
         return [r for r in self.results if r.product == product]
 
     @property
-    def next_actions(self) -> list[str]:
-        return [
-            f"{r.product}/{r.gate_id}: {r.next_action}"
-            for r in self.results
-            if r.next_action and r.status is Status.PENDING
-        ]
-
-    @property
     def exit_code(self) -> int:
-        """0 proven, 1 something is wrong, 3 only waiting on reviews, which isn't an error."""
+        """0 clean, 1 something is wrong."""
         if self.load_findings:
             return 1
         statuses = {r.status for r in self.results}
         if statuses & {Status.FAILED, Status.ERRORED}:
             return 1
-        if Status.PENDING in statuses:
-            return 3
         return 1 if Status.BLOCKED in statuses else 0
 
 
@@ -254,9 +191,7 @@ def _context(
 def _run_gate(planned: PlannedGate, ctx: CoreGateContext) -> tuple[GateResult, GateOutcome]:
     gate = planned.gate
     started = time.perf_counter()
-    key = ""
     try:
-        key = fingerprint(planned, ctx)
         outcome = _normalize(gate.run(_visible_to(gate, ctx)))
     except Exception as exc:  # a crashing plugin must never crash the factory or pass silently
         outcome = GateOutcome(
@@ -277,10 +212,8 @@ def _run_gate(planned: PlannedGate, ctx: CoreGateContext) -> tuple[GateResult, G
         product=ctx.product.name,
         status=Status.PASSED,
         metrics=outcome.metrics,
-        fingerprint=key,
         duration_ms=int((time.perf_counter() - started) * 1000),
         stage=planned.stage.name,
-        next_action=outcome.next_action,
     )
     return result, outcome
 
@@ -288,7 +221,6 @@ def _run_gate(planned: PlannedGate, ctx: CoreGateContext) -> tuple[GateResult, G
 def run_pipeline(
     project: Project,
     products: list[str] | None = None,
-    profile: str = FULL_PROFILE,
     env: str | None = None,
     only_gates: set[str] | None = None,
 ) -> PipelineRun:
@@ -296,8 +228,9 @@ def run_pipeline(
     environment = project.config.environments.get(env_name)
     if environment is None:
         raise ConfigError(f"Unknown environment {env_name!r}")
-    plan = plan_pipeline(project, profile)
-    run = PipelineRun(load_findings=list(project.load_findings), profile=profile)
+    plan = plan_pipeline(project)
+    total_gates = sum(len(stage.gates) for stage in effective_pipeline(project).stages)
+    run = PipelineRun(load_findings=list(project.load_findings))
     if run.load_findings:
         return run
 
@@ -324,8 +257,7 @@ def run_pipeline(
             blockers = [
                 need
                 for need in config.needs
-                if statuses.get(need)
-                in {Status.FAILED, Status.ERRORED, Status.BLOCKED, Status.PENDING}
+                if statuses.get(need) in {Status.FAILED, Status.ERRORED, Status.BLOCKED}
             ]
             halted = halted_stage is not None and halted_stage != planned.stage.name
             if blockers or halted:
@@ -368,7 +300,7 @@ def run_pipeline(
                 product,
                 used_waivers,
                 today,
-                audit_unused=profile == FULL_PROFILE and only_gates is None,
+                audit_unused=only_gates is None and len(plan) == total_gates,
             )
         )
     run.warnings.extend(registry.emit(PipelineEvent.PIPELINE_FINISHED, run_summary(run)))
@@ -421,10 +353,8 @@ def as_json(run: RunSummary) -> str:
     return json.dumps(
         {
             "exit_code": run.exit_code,
-            "profile": run.profile,
             "load_findings": [f.model_dump(mode="json") for f in run.load_findings],
             "warnings": [f.model_dump(mode="json") for f in run.warnings],
-            "next_actions": run.next_actions,
             "results": [r.model_dump(mode="json") for r in run.results],
         },
         indent=2,

@@ -5,16 +5,13 @@ from __future__ import annotations
 import shutil
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 import yaml
 
 from dpf.findings import Finding, GateResult, Severity
-from dpf.pipeline import PipelineRun, _applies, effective_pipeline, run_pipeline
+from dpf.pipeline import PipelineRun, run_pipeline
 from dpf.project import Project, load_project
-from dpf.review import REVIEW_GATE, Citation, CriterionVerdict, Reviewer, Verdict, build_packet
-from dpf.review import review_steps as _review_steps
-from dpf.sql.analysis import ProjectAnalysis
 
 REPO = Path(__file__).resolve().parent.parent
 DEMO = REPO / "examples" / "banking"
@@ -23,9 +20,7 @@ AS = "products/attrition_signals"
 
 
 def copy_demo(destination: Path) -> Path:
-    shutil.copytree(
-        DEMO, destination, ignore=shutil.ignore_patterns(".dpf", "target", "__pycache__")
-    )
+    shutil.copytree(DEMO, destination, ignore=shutil.ignore_patterns("target", "__pycache__"))
     return destination
 
 
@@ -75,7 +70,7 @@ def load(root: Path) -> Project:
 
 
 def fast(root: Path, **kwargs: Any) -> PipelineRun:
-    return run_pipeline(load(root), profile="fast", **kwargs)
+    return run_pipeline(load(root), **kwargs)
 
 
 def all_findings(run: PipelineRun) -> list[Finding]:
@@ -98,74 +93,6 @@ def errors(run: PipelineRun) -> list[Finding]:
     return [f for f in all_findings(run) if f.severity is Severity.ERROR and not f.waived_by]
 
 
-# --- Reviews ---------------------------------------------------------------------------------
-
-
-def review_steps_for(project: Project, product: str) -> list[str]:
-    """The rubrics that apply to a product, in pipeline order."""
-    spec = project.products[product]
-    pipeline = effective_pipeline(project)
-    return [
-        gate.with_["rubric"]
-        for stage in pipeline.stages
-        for gate in stage.gates
-        if gate.uses == REVIEW_GATE and _applies(gate, spec)
-    ]
-
-
-def write_verdict(
-    project: Project,
-    product: str,
-    rubric: str,
-    *,
-    session: str | None = None,
-    decision: Literal["approve", "request_changes"] = "approve",
-    skip_criteria: tuple[str, ...] = (),
-    citation: Citation | None = None,
-    packet_hash: str | None = None,
-) -> Path:
-    """Write a verdict that the review gate accepts, unless an option makes it defective."""
-    from dpf.review import verdict_path
-
-    spec = project.products[product]
-    pipeline_steps = _review_steps(project, effective_pipeline(project))
-    prior = pipeline_steps[: pipeline_steps.index(rubric)]
-    definition = project.registry.rubric(rubric)
-    packet = build_packet(
-        project,
-        ProjectAnalysis(project),
-        product,
-        definition,
-        project.config.verify_environment,
-        prior,
-    )
-    cite = citation or Citation(
-        file=f"{spec.rel_dir}/product.yaml", line=1, quote=f"name: {product}"
-    )
-    verdict = Verdict(
-        packet_hash=packet_hash or packet["packet_hash"],
-        reviewer=Reviewer(agent="test-agent", session=session or f"session-{rubric}"),
-        decision=decision,
-        summary="Reviewed every criterion against the packet contents.",
-        criteria=[
-            CriterionVerdict(
-                id=c.id,
-                result="pass",
-                reasoning="Read the cited lines and traced the logic by hand.",
-                citations=[cite],
-            )
-            for c in definition.criteria
-            if c.id not in skip_criteria
-        ],
-    )
-    path = verdict_path(spec, rubric)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(verdict.model_dump_json(indent=2))
-    return path
-
-
-def approve_everything(root: Path, product: str) -> None:
-    """Valid verdicts for every applicable review step, written in pipeline order."""
-    project = load(root)
-    for step in review_steps_for(project, product):
-        write_verdict(project, product, step)
+def lint_reviews_too(root: Path) -> None:
+    """The demo's `fast` profile leaves the review stage out. Put it back."""
+    sub(root, "factory.yaml", "fast: [static, policy]", "fast: [static, policy, review]")

@@ -346,7 +346,7 @@ def _unresolved_column_finding(message: str, model: ModelFile) -> Finding:
         message=f"{message.split('. Line:')[0]} (in model {model.name})",
         file=model.path,
         line=line,
-        hint="Check the column against `dpf catalog show` or the upstream product's contract.",
+        hint="Check the column against the source catalog or the upstream product's contract.",
     )
 
 

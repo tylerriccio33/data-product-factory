@@ -6,13 +6,12 @@ import json
 from xml.etree import ElementTree as ET
 
 from dpf.findings import Finding, GateResult, Severity, Status
-from dpf.pipeline import FULL_PROFILE, as_json
+from dpf.pipeline import as_json
 from dpf.plugins.views import RunSummary
 
 _ICONS = {
     Status.PASSED: "ok",
     Status.FAILED: "FAIL",
-    Status.PENDING: "WAIT",
     Status.SKIPPED: "skip",
     Status.BLOCKED: "held",
     Status.ERRORED: "ERR!",
@@ -53,7 +52,7 @@ def text_report(run: RunSummary) -> str:
             for finding in result.findings:
                 if result.status is Status.BLOCKED:
                     continue
-                if finding.severity is Severity.INFO and result.status is not Status.PENDING:
+                if finding.severity is Severity.INFO:
                     continue
                 waived = "  [waived]" if finding.waived_by else ""
                 level = finding.severity.value.upper()
@@ -63,13 +62,7 @@ def text_report(run: RunSummary) -> str:
                 if finding.hint and not finding.waived_by:
                     lines.append(f"        fix: {finding.hint}")
         lines.append("")
-    # Only the full pipeline, reviews included, earns the word proven.
-    passed = "PROVEN" if run.profile == FULL_PROFILE else "STATIC CHECKS PASSED (reviews not run)"
-    verdicts = {0: passed, 1: "FAILED", 3: "WAITING ON REVIEW"}
-    lines.append(f"Result: {verdicts[run.exit_code]}")
-    if run.next_actions:
-        lines.append("Next:")
-        lines.extend(f"  {action}" for action in run.next_actions)
+    lines.append(f"Result: {'PASSED' if run.exit_code == 0 else 'FAILED'}")
     return "\n".join(lines)
 
 
@@ -131,7 +124,7 @@ def junit_report(run: RunSummary) -> str:
             )
             if result.status in {Status.FAILED, Status.ERRORED}:
                 ET.SubElement(case, "failure", message=result.status.value).text = messages
-            elif result.status in {Status.PENDING, Status.BLOCKED, Status.SKIPPED}:
+            elif result.status in {Status.BLOCKED, Status.SKIPPED}:
                 ET.SubElement(case, "skipped", message=result.status.value)
     return ET.tostring(suites, encoding="unicode")
 

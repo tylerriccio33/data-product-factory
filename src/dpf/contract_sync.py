@@ -135,7 +135,7 @@ def sync_contract(
         model = product_analysis.models[output]
         if model.qualified is None:
             raise FactoryError(
-                f"Cannot sync: model {output} doesn't pass analysis. Run `dpf check {name}`."
+                f"Cannot sync: model {output} doesn't pass analysis. Run `dpf lint {name}`."
             )
         lineage = product_analysis.lineage.get(output, {})
         existing = product.contract.outputs.get(output)

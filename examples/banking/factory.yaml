@@ -16,7 +16,6 @@ environments:
     source_catalogs: {lake: lake_dev}
   prod:
     catalog: lake
-    require_release: true
 
 plugins:
   - path: plugins/bank_policy.py
@@ -47,8 +46,6 @@ pipeline:
           with: {min_use_cases: 2}
         - uses: docs.examples
           needs: [sql.lint]
-        - uses: contract.semver
-        - uses: contract.immutable
         - uses: contract.consumers
         - uses: sql.fluff
     - name: policy
@@ -61,7 +58,6 @@ pipeline:
           with:
             run: [python3, tools/check_owner.py]
             format: dpf
-            inputs: [tools/check_owner.py]
     - name: runtime
       gates:
         # Runs the bundle on DuckDB against fixtures/. Needs `uv sync --extra runtime`.

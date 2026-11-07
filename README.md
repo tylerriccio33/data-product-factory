@@ -5,8 +5,8 @@ YAML contract, and docs. The factory checks them against each other statically, 
 to build, audit, and publish them on Trino (Iceberg tables on Starburst; SQL is parsed and
 rendered with sqlglot's Trino dialect), and writes the result to `target/`.
 
-It is built for coding agents: every command can emit JSON, exit codes are part of the interface,
-and every finding has a rule ID with a documented fix (`dpf explain RULE`).
+It is built for coding agents: commands can emit JSON, exit codes are part of the interface,
+and every finding has a rule ID with a documented fix ([docs/RULES.md](docs/RULES.md)).
 
 ## Why static
 
@@ -14,14 +14,10 @@ The deployable factory has deliberately no runtime. `dpf` never connects to a da
 not execute the checks it generates. That gives you:
 
 - Output that is byte-identical for identical inputs. A bundle is reviewable in a pull request and
-  verifiable after the fact (`dpf compile --check`).
+  verifiable after the fact (`dpf sync --check`).
 - Checks that run in seconds with no cluster, credentials, or data.
 - A clear line between what the factory proves (the SQL, contract, docs, and lineage agree) and
   what only a run can show (see [What this does not prove](#what-this-does-not-prove)).
-
-Judgement that can't be computed, such as whether a metric means what its name says, comes from an
-outside coding agent. The factory hands the agent a hashed packet and verifies the verdict it
-writes back; it never makes the judgement itself.
 
 ## Install
 
@@ -34,60 +30,51 @@ uv sync
 Run the CLI as `uv run dpf ...` (or activate the virtualenv and run `dpf`). Commands find the
 project by looking for `factory.yaml` in the current directory or a parent.
 
-## Quickstart (5 minutes)
+## Quickstart
+
+`dpf` has four commands:
+
+| Command | Purpose |
+| --- | --- |
+| `dpf init NAME` | In a directory with no `factory.yaml`: set up the project and its first product `NAME`. Otherwise: add a product template. `dpf init --plugin NAME` writes a plugin. |
+| `dpf lint [PRODUCT]` | Run every static, policy, and plugin gate. `--fix` autofixes style first. |
+| `dpf test [PRODUCT]` | Run the bundle on DuckDB against fixtures. |
+| `dpf sync [PRODUCT]` | Update the contract from the SQL, then write the bundle to `target/`. |
 
 `examples/banking` is a two-product project: `customer_intel` and `attrition_signals`, which
-consumes it. Work in a copy if you want to keep the example clean; `target/` and `.dpf/` are
-gitignored.
+consumes it. Work in a copy if you want to keep the example clean; `target/` is gitignored.
 
 ```bash
 cd examples/banking
 
-uv run dpf graph                       # products in build order, with upstreams and consumers
-uv run dpf catalog show core.customers # a source table and its columns
-uv run dpf check                       # every static gate, no reviews. Exit 0 means proven so far.
-uv run dpf check --format json         # the same, for an agent
-uv run dpf explain LINEAGE001          # what a rule means and how to fix it
-uv run dpf lineage customer_intel customer_profile.age_band
-
-uv run dpf compile                     # writes target/ci/<product>/
-uv run dpf compile --check             # fails if bundles on disk are stale or were edited
+uv run dpf lint                        # every gate. Exit 0 means clean
+uv run dpf lint --format json          # the same, for an agent
+uv run dpf test customer_intel         # run the bundle on DuckDB with fixtures/
+uv run dpf sync                        # contracts from SQL, bundles to target/ci/<product>/
+uv run dpf sync --check                # writes nothing; exit 1 if the contract or a bundle is stale
 ls target/ci/attrition_signals
-
-uv run dpf verify                      # the full pipeline, including agent reviews
 ```
 
-`dpf verify` on a fresh checkout exits `3`: everything static passes, and it is waiting on the
-`semantic` review of each product. The output ends with the commands to run:
-
-```text
-Result: WAITING ON REVIEW
-Next:
-  customer_intel/review.semantic: dpf review packet customer_intel --step semantic  # then write ...
-```
-
-Reviews are done by an outside coding agent, in a fresh session:
+Starting a new project:
 
 ```bash
-uv run dpf review packet attrition_signals --step semantic   # writes .dpf/reviews/<product>/<step>.packet.json
-# the agent reads the packet and writes products/attrition_signals/reviews/semantic.verdict.json
-uv run dpf review status attrition_signals                   # missing, stale, failed, or valid
+mkdir shop && cd shop
+uv run dpf init orders                 # factory.yaml, products/orders/ with a template
+# write products/orders/models/*.sql, then publish a model as an output:
+uv run dpf sync orders --output order_summary
+uv run dpf init returns                # later: another product template
+uv run dpf init --plugin house         # a plugin with a working lint rule, and how to enable it
 ```
 
-The Claude Code skills in `examples/banking/.claude/skills/` describe both jobs for an agent:
-`dpf-build-product` and `dpf-review`. When every review passes, `dpf verify` exits 0, and
-`dpf release <product>` cuts an immutable release (needed for any environment with
-`require_release: true`, such as `prod` in the example).
-
-To start a new project: `dpf init DIR --name NAME`, then `dpf new product NAME`. See the
-[known issue](#known-issues) about the generated `factory.yaml`.
+The Claude Code skill in `examples/banking/.claude/skills/dpf-build-product` describes the job for
+an agent.
 
 ## Authoring layout
 
 ```text
 factory.yaml                    environments, catalogs, plugins, artifacts, pipeline
 catalogs/<catalog>.yaml         source tables: physical name, columns, key, freshness SLA
-fixtures/<catalog>/<table>.csv  optional test data per source table, for `dpf run` and runtime.duckdb
+fixtures/<catalog>/<table>.csv  optional test data per source table, for `dpf test` and runtime.duckdb
 plugins/                        local plugins (optional)
 products/<product>/
   product.yaml                  name, version, owner, domain, description, tags, use_cases, consumes
@@ -95,22 +82,21 @@ products/<product>/
   models/*.sql                  one SELECT per file; the file name is the model name
   docs/README.md                Purpose, Grain, Usage, Limitations; SQL examples are checked
   waivers.yaml                  optional: accepted findings, each with owner, reason, expiry
-  reviews/<rubric>.verdict.json agent verdicts (written by the reviewing agent)
-releases/<product>/<version>/   immutable releases (created by `dpf release`)
-.dpf/                           evidence, review packets (gitignored)
 target/<env>/<product>/         generated bundles (gitignored)
 ```
 
 - A model is a single `SELECT` (or query with CTEs). A model whose name matches a contract output is
   published; any other model is an intermediate table.
-- `dpf contract sync <product> --output <model> --write` generates `contract.yaml` from the SQL
-  (types by inference, descriptions and classification by lineage) and keeps what is already
-  written by hand. Without `--write` it prints a diff and exits 1 if it differs. A type that can't
-  be inferred is written as `UNKNOWN`: cast the expression in the SQL.
+- `dpf sync <product> [--output <model>]` generates `contract.yaml` from the SQL (types by
+  inference, descriptions and classification by lineage) and keeps what is already written by hand.
+  A type that can't be inferred is written as `UNKNOWN`: cast the expression in the SQL. It then
+  writes the bundle. `--check` writes nothing and exits 1 if the contract or any bundle is stale or
+  was edited by hand.
 - Waivers: `rule`, `reason` (15+ characters), `owner`, `expires`, optional `match` (a substring of
-  the finding's message). Expired waivers are errors (`WAIVER001`); unused ones warn (`WAIVER002`, only reported by `dpf verify`).
-- `version` is semver. `contract.semver` requires the bump to be at least what the contract diff
-  needs, relative to the latest earlier release.
+  the finding's message). Expired waivers are errors (`WAIVER001`); unused ones warn (`WAIVER002`,
+  only reported when every pipeline stage ran).
+- `version` is semver. It appears in the manifest, `catalog.json`, the bundle banner, and the
+  README.
 
 ## Logical names
 
@@ -120,7 +106,7 @@ SQL, and the compiler rewrites them per environment:
 | In SQL | Means |
 | --- | --- |
 | `source.<catalog>.<table>` | A table in a source catalog, e.g. `source.core.customers`. Declare it under `consumes.sources` in `product.yaml` as `core.customers`. |
-| `product.<product>.<output>` | A published output of another product, e.g. `product.customer_intel.customer_profile`. Declare it under `consumes.products` with a `major` version. |
+| `product.<product>.<output>` | A published output of another product, e.g. `product.customer_intel.customer_profile`. Declare it under `consumes.products`. |
 | `<model>` | A sibling model in the same product, e.g. `account_rollup`. |
 | `dpf_as_of()` | The logical clock. Rendered as the environment's `as_of` timestamp, or `current_timestamp` when `as_of: now`. Use it instead of `now()` or `current_date`. |
 
@@ -130,7 +116,7 @@ Physical names come from the catalog (`physical: lake.core.customers`) and the e
 
 ## The bundle
 
-`dpf compile` writes `target/<env>/<product>/`. Every file is generated; never edit them.
+`dpf sync` writes `target/<env>/<product>/`. Every file is generated; never edit them.
 
 | File | Contents |
 | --- | --- |
@@ -148,36 +134,21 @@ Artifact generators from plugins add more files (the banking example adds `05_ma
 The layout is write-audit-publish: run 01, 02, and 03 (every statement in 03 should return no
 rows), then 04. The factory does not run any of them and does not enforce that order.
 
-## Commands
+## Options
 
-| Command | Purpose |
-| --- | --- |
-| `dpf init [DIR] --name NAME` | Create `factory.yaml`, `products/`, `catalogs/`, `.gitignore`. |
-| `dpf new product NAME` | Scaffold `product.yaml`, `contract.yaml`, `docs/README.md`, `models/`. |
-| `dpf check [PRODUCTS] [-f FORMAT] [-o FILE] [--env E] [-g GATE]` | Fast inner loop: the `fast` profile, no reviews. |
-| `dpf verify [PRODUCTS] [-f FORMAT] [-o FILE] [--env E]` | Full pipeline including reviews. Records evidence in `.dpf/evidence/`. |
-| `dpf run PRODUCT [--env E] [--engine duckdb] [--json]` | Optional local test runtime: run the bundle on DuckDB with `fixtures/`; publish only if no ERROR check returns rows. See [docs/RUNTIME.md](docs/RUNTIME.md). |
-| `dpf compile [PRODUCTS] [--env E] [--check] [--json]` | Write bundles. `--check` verifies existing bundles instead. |
-| `dpf fmt [PRODUCTS]` | Autofix sqlfluff style findings (`sql.fluff`) in model files. |
-| `dpf contract sync PRODUCT [--output MODEL]... [--write]` | Generate `contract.yaml` from the SQL. |
-| `dpf contract diff PRODUCT [--json]` | Compare the contract with the latest earlier release and show the required bump. |
-| `dpf lineage PRODUCT [OUTPUT[.COLUMN]] [--json] [--pii]` | Column-level lineage to source tables and upstream products. `--pii` shows where tagged source columns went and how they are classified. |
-| `dpf graph [--json]` | Products in build order. |
-| `dpf catalog show [CATALOG[.TABLE]] [--json]` | List source tables or show one table's columns. |
-| `dpf explain RULE` | Summary and fix for a rule ID. |
-| `dpf review packet PRODUCT --step RUBRIC [--out FILE]` | Write the hashed review packet. |
-| `dpf review status [PRODUCTS] [--json]` | Which verdicts are missing, stale, failed, or valid. |
-| `dpf prove PRODUCT [--env E]` | Check recorded evidence against current inputs, without re-running gates. |
-| `dpf release PRODUCT [--env E]` | Cut an immutable release into `releases/`, if the full pipeline passes. |
-| `dpf plugins list [--json]` | Gates, rules, adapters, artifacts, rubrics, reporters, and the pipeline. |
-| `dpf plugins new NAME` | Scaffold `plugins/NAME.py`. |
-| `dpf ci github` | Write `.github/workflows/data-products.yml` (SARIF upload). |
+`dpf lint [PRODUCT...] [-f FORMAT] [-o FILE] [--env E] [-g GATE] [--fix]`: report formats
+(`--format`) are `text` (default), `json`, `sarif`, `junit`, `github`; `-g` runs only the named
+gates; `--fix` applies sqlfluff's autofixes to the model files before linting.
 
-Report formats (`--format`): `text` (default), `json`, `sarif`, `junit`, `github`. The environment
-defaults to `verify_environment` in `factory.yaml` (`ci` in the example); `compile --env prod`
-requires a release of each product.
+`dpf test [PRODUCT] [--env E] [--json]`: runs the product and everything upstream; publishes only
+if no ERROR check returns rows. See [docs/RUNTIME.md](docs/RUNTIME.md).
 
-An optional local DuckDB runtime (`uv sync --extra runtime`) can exercise a bundle against fixtures;
+`dpf sync [PRODUCT...] [--env E] [--output MODEL]... [--check] [--json]`: `--output` publishes a
+model as an output of the contract.
+
+The environment defaults to `verify_environment` in `factory.yaml` (`ci` in the example).
+
+The local DuckDB runtime (`uv sync --extra runtime`) can exercise a bundle against fixtures;
 the bundle itself is unchanged and Trino stays the only deployment target. Read
 [docs/RUNTIME.md](docs/RUNTIME.md) for what that does and does not prove.
 
@@ -189,17 +160,14 @@ built-in gate is listed in [docs/RULES.md](docs/RULES.md). Agent instructions ar
 
 | Code | Meaning |
 | --- | --- |
-| 0 | Proven: every gate that ran passed. |
-| 1 | Findings to fix: a gate failed or errored, a load problem exists, or a command found a difference (`contract sync` diff, stale bundle, invalid evidence). |
-| 2 | Usage or configuration error: no `factory.yaml`, unknown product, rule, step, or environment, invalid config or plugin. Printed as `error: ...` on stderr. |
-| 3 | Waiting only on a review. Nothing is wrong; run the commands under `Next:` / `next_actions`. |
-| 4 | `dpf run` only: every check ran and an ERROR-severity check returned rows, so nothing was published. |
-
-If any gate failed, the exit is 1 even when other gates are waiting.
+| 0 | Clean: every gate that ran passed. |
+| 1 | Findings to fix: a gate failed or errored, a load problem exists, or `sync --check` found something stale. |
+| 2 | Usage or configuration error: no `factory.yaml`, unknown product or environment, invalid config or plugin. Printed as `error: ...` on stderr. |
+| 4 | `dpf test` only: every check ran and an ERROR-severity check returned rows, so nothing was published. |
 
 ## What this does not prove
 
-Nothing has executed. A passing `dpf verify` is a claim about the text of the product, not about
+Nothing has executed. A passing `dpf lint` is a claim about the text of the product, not about
 data.
 
 - **The SQL has not been run on Trino.** sqlglot parsing the generated SQL as Trino is not Trino
@@ -209,12 +177,11 @@ data.
 - **Data quality is only checked if someone runs `03_checks.sql`.** The factory generates the audits
   and verifies each contract guarantee has one. It does not run them, and nothing stops
   `04_publish.sql` from being run after skipping them.
-- **Business logic correctness rests on the agent reviews.** The factory verifies that a verdict is
-  about these exact inputs, answers every criterion, and quotes real lines. It cannot verify that
-  the reviewer was right, or that the reviewer was independent beyond having a different session ID.
-- **Evidence hashes detect drift and accidental edits, not forgery.** Evidence, verdicts, and
-  manifests are unsigned JSON with content hashes. Someone who deliberately rewrites them
-  consistently can produce files that verify.
+- **Business logic correctness is not proven.** The factory checks mechanics: types, grain,
+  lineage, docs. Whether a metric means what its name says is not computable. The `review.agent`
+  gate is a stub: it is registered so a pipeline can name it, and it reports that no review ran.
+- **Manifests detect drift and accidental edits, not forgery.** A manifest is unsigned JSON with
+  content hashes. Someone who deliberately rewrites it consistently can produce files that verify.
 
 Static analysis is also conservative: a type or grain that can't be proven is a finding, even if it
 is true at runtime.

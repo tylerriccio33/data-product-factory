@@ -19,8 +19,6 @@ class Severity(StrEnum):
 class Status(StrEnum):
     PASSED = "passed"
     FAILED = "failed"
-    # Waiting on an agent or human verdict, which is not the same as being wrong.
-    PENDING = "pending"
     SKIPPED = "skipped"
     # Not run because something it depends on did not pass.
     BLOCKED = "blocked"
@@ -31,7 +29,7 @@ class Status(StrEnum):
 class GateKind(StrEnum):
     # Pure function of its inputs, so the result is reproducible.
     DETERMINISTIC = "deterministic"
-    # Judgement made outside the factory, with its evidence checked deterministically.
+    # Judgement made by an outside agent.
     AGENTIC = "agentic"
     # Outside tooling that may or may not be reproducible, so its result may not be reproducible.
     EXTERNAL = "external"
@@ -59,7 +57,6 @@ class GateOutcome(BaseModel):
     findings: list[Finding] = Field(default_factory=list)
     metrics: dict[str, Any] = Field(default_factory=dict)
     status: Status | None = None
-    next_action: str | None = None
 
 
 class GateResult(BaseModel):
@@ -70,11 +67,9 @@ class GateResult(BaseModel):
     status: Status
     findings: list[Finding] = Field(default_factory=list)
     metrics: dict[str, Any] = Field(default_factory=dict)
-    fingerprint: str = ""
     duration_ms: int = 0
     stage: str = ""
-    next_action: str | None = None
 
     @property
     def blocking(self) -> bool:
-        return self.status in {Status.FAILED, Status.ERRORED, Status.BLOCKED, Status.PENDING}
+        return self.status in {Status.FAILED, Status.ERRORED, Status.BLOCKED}

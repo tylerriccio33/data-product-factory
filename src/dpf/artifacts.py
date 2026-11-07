@@ -55,7 +55,7 @@ def catalog_entry(
         },
         "consumes": {
             "sources": sorted(product.spec.consumes.sources),
-            "products": sorted(d.product for d in product.spec.consumes.products),
+            "products": sorted(product.spec.consumes.products),
         },
         "consumed_by": project.consumers(product.name),
         "outputs": outputs,

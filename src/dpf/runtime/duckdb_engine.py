@@ -5,14 +5,6 @@ from __future__ import annotations
 from dpf.runtime import RuntimeUnavailableError
 
 
-def duckdb_version() -> str | None:
-    try:
-        import duckdb
-    except ImportError:
-        return None
-    return duckdb.__version__
-
-
 class DuckDbEngine:
     name = "duckdb"
     dialect = "duckdb"

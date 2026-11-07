@@ -21,12 +21,10 @@ from dpf.codegen import (
     split_script,
 )
 from dpf.contract_sync import UNKNOWN_TYPE
-from dpf.contracts import Bump, actual_bump, diff_contracts
-from dpf.findings import Finding, GateOutcome, Severity
-from dpf.models import parse_semver
+from dpf.findings import Finding, Severity
 from dpf.monitors import MONITORS_JSON, SNAPSHOTS_SUFFIX, expected_monitor_ids
 from dpf.plugins import bridge
-from dpf.plugins.api import CoreGateContext, Gate, InputScope
+from dpf.plugins.api import CoreGateContext, Gate
 from dpf.sql.analysis import (
     DIALECT,
     PLACEHOLDER_TYPE,
@@ -60,7 +58,7 @@ class LintGate(Gate):
 
         used = {r.dependency for m in ctx.analysis.models.values() for r in m.refs}
         spec = ctx.product.spec.consumes
-        declared = [*spec.sources, *(d.product for d in spec.products)]
+        declared = [*spec.sources, *spec.products]
         for dependency in declared:
             if dependency not in used:
                 yield ctx.finding(
@@ -75,7 +73,6 @@ class LintGate(Gate):
 class CodegenVerifyGate(Gate):
     id = "codegen.verify"
     summary = "The bundle is reproducible, valid Trino, stays in its footprint, and is complete"
-    version = "2"
 
     def run(self, ctx: CoreGateContext) -> Iterator[Finding]:
         name = ctx.product.name
@@ -177,9 +174,9 @@ class CodegenVerifyGate(Gate):
             if table:
                 allowed.add(naming.source_parts(table.physical))
         for dependency in ctx.product.spec.consumes.products:
-            upstream = ctx.project.products.get(dependency.product)
+            upstream = ctx.project.products.get(dependency)
             for output in upstream.contract.outputs if upstream else {}:
-                allowed.add(naming.published_parts(dependency.product, output))
+                allowed.add(naming.published_parts(dependency, output))
         for maker in (naming.staging_parts, naming.intermediate_parts, naming.published_parts):
             allowed.add(maker(name, "")[:2])
         return allowed
@@ -197,7 +194,7 @@ class ContractSchemaGate(Gate):
                 "CONTRACT001",
                 "The contract declares no outputs",
                 file=contract_file,
-                hint="Run `dpf contract sync <product> --output <model> --write`.",
+                hint="Run `dpf sync <product>` after writing a model.",
             )
             return
         for name in sorted(set(outputs) - set(ctx.product.models)):
@@ -207,7 +204,7 @@ class ContractSchemaGate(Gate):
                 file=contract_file,
                 hint=f"Create {ctx.product.rel_dir}/models/{name}.sql.",
             )
-        sync = f"Run `dpf contract sync {ctx.product.name} --write`, then review the diff."
+        sync = f"Run `dpf sync {ctx.product.name}`, then review the diff."
         for name, output in sorted(outputs.items()):
             model = ctx.analysis.models.get(name)
             if model is None or model.qualified is None:
@@ -326,7 +323,6 @@ class LineagePolicyConfig(BaseModel):
 
 class LineagePolicyGate(Gate):
     id = "lineage.policy"
-    version = "2"
     summary = "Column-level lineage proves sensitive data is classified, or never published"
     Config = LineagePolicyConfig
 
@@ -360,7 +356,7 @@ class GrainProofGate(Gate):
                     f"{found or 'none'}",
                     file=model.model.path,
                     hint="Aggregate before joining so that each join is to-one on a known key. "
-                    "See `dpf explain GRAIN001`.",
+                    "See docs/RULES.md (GRAIN001).",
                 )
 
 
@@ -398,10 +394,10 @@ class SlaBudgetGate(Gate):
                     f"{table.freshness_sla} stale with {lateness} lateness, plus a "
                     f"{sla.schedule} schedule, totalling {need}",
                     file=contract_file,
-                    hint="Relax the SLA (a major bump if released), or build more often.",
+                    hint="Relax the SLA, or build more often.",
                 )
         for dependency in ctx.product.spec.consumes.products:
-            upstream = ctx.project.products.get(dependency.product)
+            upstream = ctx.project.products.get(dependency)
             if upstream is None:
                 continue
             need = upstream.contract.sla.freshness + sla.schedule
@@ -476,87 +472,13 @@ class DocsCoverageGate(Gate):
                 )
 
 
-class ContractSemverGate(Gate):
-    id = "contract.semver"
-    summary = "The version bump is at least as large as the contract diff requires"
-
-    def extra_inputs(self, ctx: CoreGateContext) -> object:
-        return ctx.project.baseline_version(ctx.product.name, ctx.product.spec.version)
-
-    def run(self, ctx: CoreGateContext) -> GateOutcome:
-        name, version = ctx.product.name, ctx.product.spec.version
-        findings: list[Finding] = []
-        metrics: dict[str, object] = {}
-        product_file = f"{ctx.product.rel_dir}/product.yaml"
-        released = ctx.project.release_versions(name)
-        if released and parse_semver(version) < parse_semver(released[-1]):
-            findings.append(
-                ctx.finding(
-                    "SEMVER002",
-                    f"Version {version} is older than released version {released[-1]}",
-                    file=product_file,
-                )
-            )
-        baseline = ctx.project.baseline_version(name, version)
-        contract = ctx.project.released_contract(name, baseline) if baseline else None
-        if baseline and contract:
-            changes = diff_contracts(contract, ctx.product.contract)
-            required = max((c.bump for c in changes), default=Bump.NONE)
-            got = actual_bump(baseline, version)
-            metrics = {
-                "baseline": baseline,
-                "required_bump": required.name,
-                "actual_bump": got.name,
-                "changes": [f"{c.bump.name}: {c.message}" for c in changes],
-            }
-            if got < required:
-                details = "; ".join(c.message for c in changes if c.bump == required)
-                findings.append(
-                    ctx.finding(
-                        "SEMVER001",
-                        f"{version} is a {got.name} bump from {baseline}, but the contract "
-                        f"changes require {required.name}: {details}",
-                        file=product_file,
-                        hint=f"Bump product.yaml to the next {required.name.lower()} version.",
-                    )
-                )
-        return GateOutcome(findings=findings, metrics=metrics)
-
-
-class ReleaseImmutableGate(Gate):
-    id = "contract.immutable"
-    summary = "A version that was already released cannot change"
-
-    def run(self, ctx: CoreGateContext) -> Iterator[Finding]:
-        name, version = ctx.product.name, ctx.product.spec.version
-        manifest = ctx.project.release_manifest(name, version)
-        if manifest and manifest["product_hash"] != ctx.project.product_hash(name):
-            yield ctx.finding(
-                "SEMVER003",
-                f"Version {version} was already released with different content",
-                file=f"{ctx.product.rel_dir}/product.yaml",
-                hint="Released versions are immutable: bump the version in product.yaml.",
-            )
-
-
 class ConsumersGate(Gate):
     id = "contract.consumers"
-    summary = "Downstream products still resolve against this contract, and pin its major version"
-    scope = InputScope.PROJECT
+    summary = "Downstream products still resolve against this contract"
 
     def run(self, ctx: CoreGateContext) -> Iterator[Finding]:
         name = ctx.product.name
         contract_file = f"{ctx.product.rel_dir}/contract.yaml"
-        for dependency in ctx.product.spec.consumes.products:
-            upstream = ctx.project.products.get(dependency.product)
-            if upstream and parse_semver(upstream.spec.version)[0] != dependency.major:
-                yield ctx.finding(
-                    "CONSUMER001",
-                    f"This product pins {upstream.name} major {dependency.major}, but it is at "
-                    f"{upstream.spec.version}",
-                    file=f"{ctx.product.rel_dir}/product.yaml",
-                    hint="Review the upstream change, then update the pin and this product.",
-                )
         for consumer in ctx.project.consumers(name):
             analysis = ctx.project_analysis.of(consumer)
             for model in analysis.models.values():
@@ -585,7 +507,7 @@ class ConsumersGate(Gate):
                         "CONSUMER002",
                         f"Consumer {consumer} no longer resolves: {finding.message}",
                         file=contract_file,
-                        hint="Restore the column, or coordinate a major version with the consumer.",
+                        hint="Restore the column, or coordinate the change with the consumer.",
                     )
 
 

@@ -1,14 +1,14 @@
 # Local test runtime (DuckDB)
 
-`dpf run PRODUCT` and the `runtime.duckdb` gate run a product's compiled Trino bundle on an
+`dpf test [PRODUCT]` and the `runtime.duckdb` gate run a product's compiled Trino bundle on an
 in-memory DuckDB, against small fixture files. It is a test aid. Trino stays the only deployment
 target, the bundle on disk is never changed, and DuckDB SQL is never written into it: each
 statement is transpiled with sqlglot at run time and thrown away.
 
 ```bash
 uv sync --extra runtime                 # duckdb is optional; the static factory works without it
-uv run dpf run attrition_signals        # runs customer_intel first, then attrition_signals
-uv run dpf run customer_intel --json    # same shape as the other commands' --json
+uv run dpf test attrition_signals       # runs customer_intel first, then attrition_signals
+uv run dpf test customer_intel --json   # same shape as the other commands' --json
 ```
 
 ## What a run does
@@ -35,8 +35,7 @@ in `factory.yaml`). Sources are shared between products, so fixtures live with t
   `nullable: false` is rejected (`RUNTIME005`).
 - Upstream products need no fixture: they are built from their own sources and published first.
 
-A source in the closure with no fixture is `RUNTIME002`, never an empty-table pass. The gate's evidence
-records the fixture files, the DuckDB version, and the environment.
+A source in the closure with no fixture is `RUNTIME002`, never an empty-table pass.
 
 Write fixtures that include the uncomfortable cases: a closed customer who still owns an open
 account, a blank customer reference, a customer with no accounts, a pending or reversed
