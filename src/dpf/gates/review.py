@@ -84,15 +84,12 @@ class AgentReviewGate(Gate):
 
         findings = self._structure(ctx, rubric, verdict, rel)
         findings.extend(
-            f.model_copy(update={"file": rel})
-            for f in check_citations(verdict, packet["files"])
+            f.model_copy(update={"file": rel}) for f in check_citations(verdict, packet["files"])
         )
         findings.extend(self._independence(ctx, rubric, verdict, rel))
         if verdict.decision == "request_changes":
             details = "; ".join(i.message for i in verdict.issues) or verdict.summary
-            findings.append(
-                ctx.finding("REVIEW009", f"{rubric.id} reviewer: {details}", file=rel)
-            )
+            findings.append(ctx.finding("REVIEW009", f"{rubric.id} reviewer: {details}", file=rel))
         return GateOutcome(
             findings=findings,
             metrics={
@@ -101,18 +98,14 @@ class AgentReviewGate(Gate):
             },
         )
 
-    def _structure(
-        self, ctx: GateContext, rubric: Rubric, verdict, rel: str
-    ) -> list[Finding]:
+    def _structure(self, ctx: GateContext, rubric: Rubric, verdict, rel: str) -> list[Finding]:
         findings: list[Finding] = []
         answers = {c.id: c for c in verdict.criteria}
         for criterion in rubric.criteria:
             answer = answers.get(criterion.id)
             if answer is None:
                 findings.append(
-                    ctx.finding(
-                        "REVIEW003", f"Criterion {criterion.id} was not answered", file=rel
-                    )
+                    ctx.finding("REVIEW003", f"Criterion {criterion.id} was not answered", file=rel)
                 )
             elif (
                 criterion.requires_citation
@@ -120,9 +113,7 @@ class AgentReviewGate(Gate):
                 and not answer.citations
             ):
                 findings.append(
-                    ctx.finding(
-                        "REVIEW003", f"Criterion {criterion.id} has no citations", file=rel
-                    )
+                    ctx.finding("REVIEW003", f"Criterion {criterion.id} has no citations", file=rel)
                 )
         if verdict.decision == "approve":
             if any(c.result == "fail" for c in verdict.criteria):
@@ -135,9 +126,7 @@ class AgentReviewGate(Gate):
                 )
         return findings
 
-    def _independence(
-        self, ctx: GateContext, rubric: Rubric, verdict, rel: str
-    ) -> list[Finding]:
+    def _independence(self, ctx: GateContext, rubric: Rubric, verdict, rel: str) -> list[Finding]:
         findings: list[Finding] = []
         for step in rubric.independent_of:
             path = verdict_path(ctx.product, step)

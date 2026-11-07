@@ -8,9 +8,10 @@ from dpf.errors import FactoryError
 
 FACTORY_YAML = """\
 name: {name}
-catalogs:
-  # Each catalog lists source tables and their physical Trino names.
-  # core: {{adapter: yaml, path: catalogs/core.yaml}}
+# Each catalog lists source tables and their physical Trino names, for example:
+# catalogs:
+#   core: {{adapter: yaml, path: catalogs/core.yaml}}
+catalogs: {{}}
 environments:
   ci:
     catalog: lake_ci

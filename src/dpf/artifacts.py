@@ -7,7 +7,7 @@ from typing import Any
 
 from dpf.plugins.api import ArtifactContext
 from dpf.project import Product, Project
-from dpf.sql.analysis import ProductAnalysis, ProjectAnalysis
+from dpf.sql.analysis import ProductAnalysis
 
 
 def catalog_entry(project: Project, analysis: ProductAnalysis, product: Product) -> dict[str, Any]:
@@ -73,9 +73,7 @@ def docs_artifact(ctx: ArtifactContext) -> dict[str, str]:
     ]
     if product.spec.use_cases:
         lines += ["## Use cases", ""]
-        lines += [
-            f"- **{u.name}** ({u.consumer}): {u.description}" for u in product.spec.use_cases
-        ]
+        lines += [f"- **{u.name}** ({u.consumer}): {u.description}" for u in product.spec.use_cases]
         lines.append("")
     for name, output in entry["outputs"].items():
         lines += [

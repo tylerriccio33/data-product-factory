@@ -19,6 +19,7 @@ from dpf.codegen import (
     render_bundle,
     split_script,
 )
+from dpf.contract_sync import UNKNOWN_TYPE
 from dpf.contracts import Bump, actual_bump, diff_contracts
 from dpf.findings import Finding, GateOutcome, Severity
 from dpf.models import parse_semver
@@ -213,7 +214,12 @@ class ContractSchemaGate(Gate):
                         "CONTRACT004",
                         f"{name}.{column}: its type can't be proven statically",
                         file=model.model.path,
-                        hint=f"Wrap the expression in CAST(... AS {wanted}).",
+                        hint=(
+                            "Wrap the expression in CAST(... AS <the real type>) and declare that "
+                            "type in the contract."
+                            if wanted == UNKNOWN_TYPE
+                            else f"Wrap the expression in CAST(... AS {wanted})."
+                        ),
                     )
                 elif inferred != wanted:
                     yield ctx.finding(
@@ -550,13 +556,11 @@ class ReleaseImmutableGate(Gate):
 
 class ConsumersGate(Gate):
     id = "contract.consumers"
-    summary = "Downstream products still work with this contract, checked by column-level lineage"
+    summary = "Downstream products still resolve against this contract, and pin its major version"
     scope = InputScope.PROJECT
 
     def run(self, ctx: GateContext) -> Iterator[Finding]:
         name = ctx.product.name
-        major = parse_semver(ctx.product.spec.version)[0]
-        prefix = f"product.{name}."
         contract_file = f"{ctx.product.rel_dir}/contract.yaml"
         for dependency in ctx.product.spec.consumes.products:
             upstream = ctx.project.products.get(dependency.product)
@@ -572,26 +576,32 @@ class ConsumersGate(Gate):
             analysis = ctx.project_analysis.of(consumer)
             for model in analysis.models.values():
                 for table in model.ast.find_all(exp.Table) if model.ast else []:
-                    if table.catalog == "product" and table.db == name:
-                        if table.name not in ctx.product.contract.outputs:
-                            yield ctx.finding(
-                                "CONSUMER002",
-                                f"Consumer {consumer} model {model.model.name} reads output "
-                                f"{table.name}, which this contract no longer offers",
-                                file=contract_file,
-                            )
-                for refs in model.lineage.values():
-                    for ref in sorted(refs):
-                        if not ref.table.startswith(prefix):
-                            continue
-                        output = ctx.product.contract.outputs.get(ref.table.removeprefix(prefix))
-                        if output and output.column(ref.column) is None:
-                            yield ctx.finding(
-                                "CONSUMER002",
-                                f"Consumer {consumer} model {model.model.name} reads "
-                                f"{ref}, which this contract no longer offers",
-                                file=contract_file,
-                            )
+                    if (
+                        table.catalog == "product"
+                        and table.db == name
+                        and table.name not in ctx.product.contract.outputs
+                    ):
+                        yield ctx.finding(
+                            "CONSUMER002",
+                            f"Consumer {consumer} model {model.model.name} reads output "
+                            f"{table.name}, which this contract no longer offers",
+                            file=contract_file,
+                        )
+            # A removed column stops the consumer from resolving at all, so its analysis has the
+            # precise failure. Report it here too: the producer is who has to know.
+            for finding in analysis.findings:
+                if finding.rule != "SQL010":
+                    continue
+                model = next(
+                    (m for m in analysis.models.values() if m.model.path == finding.file), None
+                )
+                if model and any(r.kind == "product" and r.namespace == name for r in model.refs):
+                    yield ctx.finding(
+                        "CONSUMER002",
+                        f"Consumer {consumer} no longer resolves: {finding.message}",
+                        file=contract_file,
+                        hint="Restore the column, or coordinate a major version with the consumer.",
+                    )
 
 
 class DocExamplesGate(Gate):

@@ -39,7 +39,7 @@ def _fqn(table: exp.Table) -> str:
 def _projection_type(scope: Scope, name: str, tables: TableTypes) -> str | None:
     expression = scope.expression
     if isinstance(expression, exp.SetOperation):
-        found = {_projection_type(union, name, tables) for union in scope.union_scopes}
+        found = {_projection_type(union, name, tables) for union in scope.set_operation_scopes}
         return found.pop() if len(found) == 1 else None
     if isinstance(expression, exp.Select):
         for projection in expression.selects:
@@ -48,7 +48,7 @@ def _projection_type(scope: Scope, name: str, tables: TableTypes) -> str | None:
     return None
 
 
-def infer_type(scope: Scope, node: exp.Expression, tables: TableTypes) -> str | None:
+def infer_type(scope: Scope, node: exp.Expr, tables: TableTypes) -> str | None:
     match node:
         case exp.Alias() | exp.Paren():
             return infer_type(scope, node.this, tables)

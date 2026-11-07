@@ -16,6 +16,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+import sqlglot
 from sqlglot import exp
 from sqlglot.errors import ParseError
 
@@ -133,14 +134,12 @@ def physical_mapper(project: Project, product: Product, naming: Naming):
     return mapper
 
 
-def render_query(
-    ast: exp.Expression, project: Project, product: Product, naming: Naming
-) -> str:
+def render_query(ast: exp.Expr, project: Project, product: Product, naming: Naming) -> str:
     """Logical names become physical ones, and the logical clock becomes this env's clock."""
     rewritten = rewrite_tables(ast, physical_mapper(project, product, naming))
-    clock = parse_query(f"SELECT {as_of_sql(naming.env.as_of)}").selects[0]
+    clock = sqlglot.parse_one(as_of_sql(naming.env.as_of), dialect=DIALECT)
 
-    def substitute(node: exp.Expression) -> exp.Expression:
+    def substitute(node: exp.Expr) -> exp.Expr:
         if isinstance(node, exp.Anonymous) and str(node.this).lower() == AS_OF_FUNCTION:
             return clock.copy()
         return node
@@ -340,8 +339,10 @@ def compile_product(
     for output_name, output in sorted(product.contract.outputs.items()):
         target = naming.published(name, output_name)
         staging = naming.staging(name, output_name)
-        publish.append(f"CREATE OR REPLACE TABLE {target}\n{_table_properties(output)} AS\n"
-                       f"SELECT * FROM {staging}")
+        publish.append(
+            f"CREATE OR REPLACE TABLE {target}\n{_table_properties(output)} AS\n"
+            f"SELECT * FROM {staging}"
+        )
         if output.description:
             publish.append(f"COMMENT ON TABLE {target} IS {literal(output.description)}")
         publish.extend(

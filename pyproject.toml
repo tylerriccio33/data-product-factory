@@ -41,6 +41,7 @@ ignore = ["B008"]
 
 [tool.pyrefly]
 project-includes = ["src", "tests"]
+search-path = ["tests"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -81,9 +81,7 @@ def diff_contracts(old: Contract, new: Contract) -> list[ContractChange]:
                 add(Bump.PATCH, f"{label}: description changed")
             old_values = a.checks.accepted_values
             new_values = b.checks.accepted_values
-            if old_values is not None and (
-                new_values is None or set(new_values) - set(old_values)
-            ):
+            if old_values is not None and (new_values is None or set(new_values) - set(old_values)):
                 add(Bump.MAJOR, f"{label}: accepted values were widened")
             elif new_values is not None and old_values != new_values:
                 add(Bump.MINOR, f"{label}: accepted values were narrowed")

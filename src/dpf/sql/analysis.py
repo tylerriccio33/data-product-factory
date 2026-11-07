@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 import sqlglot
 from sqlglot import exp
@@ -81,7 +82,7 @@ class ProductAnalysis:
     lineage: dict[str, dict[str, set[ColumnRef]]]
 
 
-def node_line(node: exp.Expression, default: int | None = None) -> int | None:
+def node_line(node: exp.Expr, default: int | None = None) -> int | None:
     """The source line of a node, from its own metadata or its first located descendant."""
     for candidate in node.walk():
         line = candidate.meta.get("line")
@@ -90,7 +91,7 @@ def node_line(node: exp.Expression, default: int | None = None) -> int | None:
     return default
 
 
-def cte_names(ast: exp.Expression) -> set[str]:
+def cte_names(ast: exp.Expr) -> set[str]:
     return {cte.alias for cte in ast.find_all(exp.CTE)}
 
 
@@ -113,15 +114,15 @@ def classify_table(table: exp.Table, ctes: set[str]) -> Ref | None:
     return Ref("invalid", "", ".".join(parts), line)
 
 
-def table_refs(ast: exp.Expression) -> list[Ref]:
+def table_refs(ast: exp.Expr) -> list[Ref]:
     ctes = cte_names(ast)
     refs = (classify_table(t, ctes) for t in ast.find_all(exp.Table))
     return [r for r in refs if r is not None]
 
 
 def rewrite_tables(
-    ast: exp.Expression, mapper: Callable[[Ref], tuple[str | None, str, str] | None]
-) -> exp.Expression:
+    ast: exp.Expr, mapper: Callable[[Ref], tuple[str | None, str, str] | None]
+) -> exp.Expr:
     """Copy the AST with logical table names swapped for (catalog, schema, table) names."""
     out = ast.copy()
     ctes = cte_names(out)
@@ -139,7 +140,7 @@ def rewrite_tables(
     return out
 
 
-def internal_form(ast: exp.Expression, product: str, models: set[str]) -> exp.Expression:
+def internal_form(ast: exp.Expr, product: str, models: set[str]) -> exp.Expr:
     """Give sibling references a three-part name so they share one schema with the others."""
 
     def mapper(ref: Ref) -> tuple[str | None, str, str] | None:
@@ -157,7 +158,9 @@ def _fqn(table: exp.Table) -> str:
 def _projection_sources(scope: Scope, name: str) -> set[ColumnRef]:
     expression = scope.expression
     if isinstance(expression, exp.SetOperation):
-        return {ref for union in scope.union_scopes for ref in _projection_sources(union, name)}
+        return {
+            ref for union in scope.set_operation_scopes for ref in _projection_sources(union, name)
+        }
     found: set[ColumnRef] = set()
     if isinstance(expression, exp.Select):
         for projection in expression.selects:
@@ -166,7 +169,7 @@ def _projection_sources(scope: Scope, name: str) -> set[ColumnRef]:
     return found
 
 
-def _expression_sources(scope: Scope, expression: exp.Expression) -> set[ColumnRef]:
+def _expression_sources(scope: Scope, expression: exp.Expr) -> set[ColumnRef]:
     found: set[ColumnRef] = set()
     for column in expression.find_all(exp.Column):
         source = scope.sources.get(column.table)
@@ -190,9 +193,7 @@ def column_lineage(qualified: exp.Query) -> dict[str, set[ColumnRef]]:
     return {name: _projection_sources(root, name) for name in qualified.named_selects}
 
 
-def schema_for(
-    project: Project, product: Product, include_self: bool = False
-) -> dict[str, dict[str, dict[str, dict]]]:
+def schema_for(project: Project, product: Product, include_self: bool = False) -> dict[str, Any]:
     source_schema = {
         catalog.name: {
             table.name: {c.name: PLACEHOLDER_TYPE for c in table.columns}
@@ -301,10 +302,14 @@ def _unresolved_column_finding(message: str, model: ModelFile) -> Finding:
     )
 
 
-def parse_query(sql: str) -> exp.Expression:
+class NotOneStatement(ParseError):
+    """The text parsed, but it is not exactly one statement."""
+
+
+def parse_query(sql: str) -> exp.Expr:
     statements = [s for s in sqlglot.parse(sql, dialect=DIALECT) if s is not None]
     if len(statements) != 1:
-        raise ParseError(f"expected exactly one statement, found {len(statements)}")
+        raise NotOneStatement(f"expected exactly one statement, found {len(statements)}")
     return statements[0]
 
 
@@ -317,6 +322,17 @@ def analyze_product(project: Project, product: Product) -> ProductAnalysis:
         models[model.name] = analysis
         try:
             ast = parse_query(model.sql)
+        except NotOneStatement as exc:
+            findings.append(
+                Finding(
+                    rule="SQL002",
+                    severity=Severity.ERROR,
+                    message=f"Model {model.name} must be a single SELECT query: {exc}",
+                    file=model.path,
+                    hint="The factory generates all DDL and DML from the contract.",
+                )
+            )
+            continue
         except ParseError as exc:
             errors = exc.errors[0] if getattr(exc, "errors", None) else {}
             findings.append(
@@ -402,7 +418,7 @@ def analyze_product(project: Project, product: Product) -> ProductAnalysis:
         analysis.qualified = qualified
         analysis.columns = list(qualified.named_selects)
         analysis.lineage = column_lineage(qualified)
-        schema["model"][product.name][name] = {c: PLACEHOLDER_TYPE for c in analysis.columns}
+        schema["model"][product.name][name] = dict.fromkeys(analysis.columns, PLACEHOLDER_TYPE)
         analysis.types = infer_output_types(qualified, type_lookup)
         analysis.keys = derive_keys(qualified, key_lookup)
 

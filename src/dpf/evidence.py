@@ -17,6 +17,7 @@ from dpf.hashing import digest, hash_file
 from dpf.pipeline import (
     FULL_PROFILE,
     PipelineRun,
+    _applies,
     _context,
     fingerprint,
     plan_pipeline,
@@ -83,14 +84,14 @@ def prove(project: Project, product: str, env: str | None = None) -> dict[str, A
     recorded = {g["gate"]: g for g in evidence["gates"]}
     subject = project.products[product]
     for planned in plan_pipeline(project, FULL_PROFILE):
+        if not _applies(planned.config, subject):
+            continue
         gate_id = planned.config.gate_id
         record = recorded.get(gate_id)
         if record is None:
             problems.append(f"{gate_id}: no recorded result, the pipeline has changed")
             continue
-        ctx = _context(
-            project, subject, analysis.of(product), analysis, planned, env_name
-        )
+        ctx = _context(project, subject, analysis.of(product), analysis, planned, env_name)
         if fingerprint(planned, ctx) != record["fingerprint"]:
             problems.append(f"{gate_id}: its inputs changed since this was proven")
         if record["status"] != Status.PASSED.value:

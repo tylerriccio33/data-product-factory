@@ -65,9 +65,7 @@ def references(ctx: LintContext) -> Iterator[Finding]:
             )
         elif ref.kind == "source":
             if ctx.project.source_table(ref.dependency) is None:
-                yield location.model_copy(
-                    update={"message": f"Unknown source table {ref.logical}"}
-                )
+                yield location.model_copy(update={"message": f"Unknown source table {ref.logical}"})
             elif ref.dependency not in declared_sources:
                 yield location.model_copy(
                     update={
@@ -200,8 +198,10 @@ def risky_joins(ctx: LintContext) -> Iterator[Finding]:
     assert ctx.model.ast is not None
     for join in ctx.model.ast.find_all(exp.Join):
         kind = (join.kind or "").upper()
-        if kind == "CROSS" or join.args.get("method", "") == "NATURAL" or (
-            not join.args.get("on") and not join.args.get("using")
+        if (
+            kind == "CROSS"
+            or join.args.get("method", "") == "NATURAL"
+            or (not join.args.get("on") and not join.args.get("using"))
         ):
             yield _finding(
                 ctx,
@@ -405,7 +405,9 @@ def ungrouped_columns(ctx: LintContext) -> Iterator[Finding]:
             if inner in grouped or inner.find(exp.AggFunc, exp.Window):
                 continue
             for column in inner.find_all(exp.Column):
-                if column not in grouped and not any(column in g.find_all(exp.Column) for g in grouped):
+                if column not in grouped and not any(
+                    column in g.find_all(exp.Column) for g in grouped
+                ):
                     yield _finding(
                         ctx,
                         "TRINO003",
@@ -435,6 +437,13 @@ BUILTIN_RULES = {
 }
 
 RULE_DOCS = [
+    RuleDoc(
+        "GATE000",
+        "A gate crashed",
+        "This says nothing about the product, but it can't pass until the gate can run.",
+        "Read the exception in the finding, then fix the gate or its inputs.",
+    ),
+    RuleDoc("GATE001", "A gate was held back because something it depends on did not pass"),
     RuleDoc("LOAD001", "A required product file is missing", fix="See `dpf new product`."),
     RuleDoc("LOAD002", "A YAML file does not match its schema", fix="Fix the named field."),
     RuleDoc("LOAD003", "A YAML file does not parse"),
@@ -505,7 +514,7 @@ RULE_DOCS = [
     RuleDoc(
         "GRAIN001",
         "The contract's grain could not be proven from the SQL",
-        "The prover follows GROUP BY, DISTINCT, QUALIFY row_number()=1, and to-one joins on a "
+        "The prover follows GROUP BY, DISTINCT, a row_number() subquery filtered to rn = 1, and to-one joins on a "
         "known key. A join on anything else may fan out rows.",
         "Aggregate before joining, or add a primary_key to the source catalog.",
     ),

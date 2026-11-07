@@ -149,9 +149,7 @@ def _packet_files(
         path.relative_to(project.root).as_posix(): path.read_text()
         for path in product.source_files()
     }
-    bundle = render_bundle(
-        project, analysis, compile_product(project, analysis, product.name, env)
-    )
+    bundle = render_bundle(project, analysis, compile_product(project, analysis, product.name, env))
     for name in ("02_build.sql", "03_checks.sql"):
         files[f"<generated>/{name}"] = bundle[name]
     for dependency in product.spec.consumes.products:

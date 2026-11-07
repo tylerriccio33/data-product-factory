@@ -50,7 +50,9 @@ def default_pipeline() -> PipelineConfig:
             StageConfig(
                 name="review",
                 gates=[
-                    GateConfig(uses="review.agent", id="review.semantic", with_={"rubric": "semantic"}),
+                    GateConfig(
+                        uses="review.agent", id="review.semantic", with_={"rubric": "semantic"}
+                    ),
                     GateConfig(
                         uses="review.agent",
                         id="review.adversarial",
@@ -136,6 +138,7 @@ def fingerprint(planned: PlannedGate, ctx: GateContext) -> str:
     return digest(
         {
             "gate": gate.id,
+            "product": ctx.product.name,
             "gate_version": gate.version,
             "config": planned.validated.model_dump(mode="json"),
             "inputs": scope_identity(ctx, gate.scope),
@@ -199,10 +202,10 @@ def apply_policy(
 
 
 def status_from(outcome: GateOutcome, findings: list[Finding]) -> Status:
+    if outcome.status is Status.ERRORED:
+        return Status.ERRORED
     if outcome.status is not None and outcome.status is not Status.FAILED:
-        unwaived_errors = [
-            f for f in findings if f.severity is Severity.ERROR and not f.waived_by
-        ]
+        unwaived_errors = [f for f in findings if f.severity is Severity.ERROR and not f.waived_by]
         if unwaived_errors:
             return Status.FAILED
         return outcome.status
@@ -259,7 +262,9 @@ def _context(
     )
 
 
-def _run_gate(planned: PlannedGate, ctx: GateContext, cache: ResultCache) -> tuple[GateResult, GateOutcome]:
+def _run_gate(
+    planned: PlannedGate, ctx: GateContext, cache: ResultCache
+) -> tuple[GateResult, GateOutcome]:
     gate = planned.gate
     started = time.perf_counter()
     key = ""
@@ -344,7 +349,8 @@ def run_pipeline(
             blockers = [
                 need
                 for need in config.needs
-                if statuses.get(need) in {Status.FAILED, Status.ERRORED, Status.BLOCKED, Status.PENDING}
+                if statuses.get(need)
+                in {Status.FAILED, Status.ERRORED, Status.BLOCKED, Status.PENDING}
             ]
             halted = halted_stage is not None and halted_stage != planned.stage.name
             if blockers or halted:
@@ -361,9 +367,7 @@ def run_pipeline(
                     ],
                 )
             else:
-                ctx = _context(
-                    project, product, product_analysis, analysis, planned, env_name
-                )
+                ctx = _context(project, product, product_analysis, analysis, planned, env_name)
                 result, outcome = _run_gate(planned, ctx, cache)
                 findings, used = apply_policy(outcome.findings, config, product, today)
                 used_waivers |= used
@@ -385,7 +389,12 @@ def run_pipeline(
             ):
                 halted_stage = planned.stage.name
         run.results.extend(
-            _waiver_result(product, used_waivers, today, audit_unused=profile == FULL_PROFILE)
+            _waiver_result(
+                product,
+                used_waivers,
+                today,
+                audit_unused=profile == FULL_PROFILE and only_gates is None,
+            )
         )
     registry.emit(PipelineEvent.PIPELINE_FINISHED, run)
     return run

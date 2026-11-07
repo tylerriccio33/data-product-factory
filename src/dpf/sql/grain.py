@@ -7,7 +7,7 @@ that the grain is wrong, and only a proof can pass the gate without a waiver.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 
 from sqlglot import exp
 from sqlglot.optimizer.scope import Scope, build_scope
@@ -20,8 +20,13 @@ def _fqn(table: exp.Table) -> str:
     return ".".join(p for p in (table.catalog, table.db, table.name) if p)
 
 
-def _unalias(expression: exp.Expression) -> exp.Expression:
+def _unalias(expression: exp.Expr) -> exp.Expr:
     return expression.unalias() if isinstance(expression, exp.Alias) else expression
+
+
+def _is_column(projection: exp.Expr, name: str, table: str) -> bool:
+    inner = _unalias(projection)
+    return isinstance(inner, exp.Column) and inner.name == name and inner.table == table
 
 
 def _source_keys(scope: Scope, alias: str, table_keys: TableKeys) -> Keys:
@@ -33,7 +38,7 @@ def _source_keys(scope: Scope, alias: str, table_keys: TableKeys) -> Keys:
     return set()
 
 
-def _equality_pairs(on: exp.Expression | None) -> list[tuple[exp.Column, exp.Column]]:
+def _equality_pairs(on: exp.Expr | None) -> list[tuple[exp.Column, exp.Column]]:
     """Column equalities that hold for every joined row, so only top-level AND terms count."""
     if on is None:
         return []
@@ -54,7 +59,7 @@ def _equality_pairs(on: exp.Expression | None) -> list[tuple[exp.Column, exp.Col
     return pairs
 
 
-def _bound_columns(on: exp.Expression | None, alias: str) -> set[str]:
+def _bound_columns(on: exp.Expr | None, alias: str) -> set[str]:
     """Columns of alias that the ON clause equates to a column of some other relation."""
     bound: set[str] = set()
     for left, right in _equality_pairs(on):
@@ -96,14 +101,14 @@ def _relation_keys(select: exp.Select, scope: Scope, table_keys: TableKeys) -> d
     return keys
 
 
-def _projection_name(select: exp.Select, target: exp.Expression) -> str | None:
+def _projection_name(select: exp.Select, target: exp.Expr) -> str | None:
     for projection in select.selects:
         if _unalias(projection) == target:
             return projection.alias_or_name
     return None
 
 
-def _names_for(select: exp.Select, expressions: list[exp.Expression]) -> frozenset[str] | None:
+def _names_for(select: exp.Select, expressions: list[exp.Expr]) -> frozenset[str] | None:
     names = [_projection_name(select, expression) for expression in expressions]
     if any(name is None for name in names):
         return None
@@ -121,29 +126,70 @@ def _group_keys(select: exp.Select) -> Keys:
     return {names} if names else set()
 
 
-def _qualify_keys(select: exp.Select) -> Keys:
-    """The dedupe idiom: QUALIFY row_number() OVER (PARTITION BY k ORDER BY ...) = 1."""
-    clause = select.args.get("qualify")
-    if clause is None or not isinstance(clause.this, exp.EQ):
+def _and_terms(condition: exp.Expr) -> Iterator[exp.Expr]:
+    if isinstance(condition, exp.Paren):
+        yield from _and_terms(condition.this)
+    elif isinstance(condition, exp.And):
+        yield from _and_terms(condition.left)
+        yield from _and_terms(condition.right)
+    else:
+        yield condition
+
+
+def _row_number_keys(select: exp.Select, scope: Scope) -> Keys:
+    """Trino's dedupe idiom, as it has no QUALIFY:
+
+    SELECT k, v FROM (SELECT k, v, row_number() OVER (PARTITION BY k ORDER BY t) AS rn ...)
+    WHERE rn = 1
+    """
+    where = select.args.get("where")
+    if where is None or select.args.get("joins"):
         return set()
-    condition = clause.this
-    for side, other in ((condition.left, condition.right), (condition.right, condition.left)):
-        if (
-            isinstance(side, exp.Window)
-            and isinstance(side.this, exp.RowNumber)
-            and isinstance(other, exp.Literal)
-            and other.this == "1"
-        ):
-            names = _names_for(select, list(side.args.get("partition_by") or []))
-            return {names} if names else set()
-    return set()
+    keys: Keys = set()
+    for term in _and_terms(where.this):
+        if not isinstance(term, exp.EQ):
+            continue
+        for column, value in ((term.left, term.right), (term.right, term.left)):
+            if not isinstance(column, exp.Column) or not isinstance(value, exp.Literal):
+                continue
+            source = scope.sources.get(column.table)
+            if value.this != "1" or not isinstance(source, Scope):
+                continue
+            inner = source.expression
+            if not isinstance(inner, exp.Select):
+                continue
+            for projection in inner.selects:
+                window = _unalias(projection)
+                if (
+                    projection.alias_or_name != column.name
+                    or not isinstance(window, exp.Window)
+                    or not isinstance(window.this, exp.RowNumber)
+                ):
+                    continue
+                partition = _names_for(inner, list(window.args.get("partition_by") or []))
+                if not partition:
+                    continue
+                outer = [
+                    next(
+                        (
+                            p.alias_or_name
+                            for p in select.selects
+                            if _is_column(p, name, column.table)
+                        ),
+                        None,
+                    )
+                    for name in partition
+                ]
+                if all(outer):
+                    keys.add(frozenset(name for name in outer if name))
+    return keys
 
 
 def _scope_keys(scope: Scope, table_keys: TableKeys) -> Keys:
     select = scope.expression
     if not isinstance(select, exp.Select):
         return set()
-    keys = _group_keys(select) | _qualify_keys(select)
+    keys = _group_keys(select) | _row_number_keys(select, scope)
     if select.args.get("distinct") is not None:
         keys.add(frozenset(p.alias_or_name for p in select.selects))
     if select.args.get("group") is not None:
@@ -152,15 +198,8 @@ def _scope_keys(scope: Scope, table_keys: TableKeys) -> Keys:
         for key in relation_keys:
             mapped: set[str] = set()
             for column in key:
-                reference = exp.column(column, table=alias)
                 name = next(
-                    (
-                        p.alias_or_name
-                        for p in select.selects
-                        if isinstance(_unalias(p), exp.Column)
-                        and _unalias(p).name == reference.name
-                        and _unalias(p).table == alias
-                    ),
+                    (p.alias_or_name for p in select.selects if _is_column(p, column, alias)),
                     None,
                 )
                 if name is None:

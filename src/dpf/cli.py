@@ -30,7 +30,7 @@ from dpf.pipeline import (
     run_pipeline,
 )
 from dpf.project import Project, load_project
-from dpf.review import build_packet, review_steps, verdict_path
+from dpf.review import build_packet, review_steps
 from dpf.sql.analysis import ProjectAnalysis
 
 app = typer.Typer(no_args_is_help=True, add_completion=False, help="Data Product Factory")
@@ -72,7 +72,7 @@ def _print(document: object) -> None:
 
 
 @app.command()
-def init(directory: Path = typer.Argument(Path(".")), name: str = typer.Option("factory")) -> None:
+def init(directory: Path = typer.Argument(Path()), name: str = typer.Option("factory")) -> None:
     """Create a new factory project."""
     scaffold.init_project(directory, name)
     typer.echo(f"Created factory project in {directory}. Next: dpf new product <name>")
@@ -84,7 +84,9 @@ def new_product(name: str) -> None:
     project = load_project()
     directory = scaffold.new_product(project.root / project.config.products_dir, name)
     typer.echo(f"Created {directory}")
-    typer.echo(f"Next: write models/*.sql, then run dpf contract sync {name} --output <model> --write")
+    typer.echo(
+        f"Next: write models/*.sql, then run dpf contract sync {name} --output <model> --write"
+    )
 
 
 @app.command()
@@ -168,7 +170,9 @@ def compile_command(
             elif verify_only:
                 typer.echo(f"{entry['product']}: up to date")
             else:
-                typer.echo(f"{entry['product']}: {len(entry['files'])} files in {entry['directory']}")
+                typer.echo(
+                    f"{entry['product']}: {len(entry['files'])} files in {entry['directory']}"
+                )
     raise typer.Exit(exit_code)
 
 

@@ -6,7 +6,7 @@ import json
 from xml.etree import ElementTree as ET
 
 from dpf.findings import Finding, GateResult, Severity, Status
-from dpf.pipeline import PipelineRun, as_json
+from dpf.pipeline import FULL_PROFILE, PipelineRun, as_json
 
 _ICONS = {
     Status.PASSED: "ok",
@@ -62,7 +62,9 @@ def text_report(run: PipelineRun) -> str:
                 if finding.hint and not finding.waived_by:
                     lines.append(f"        fix: {finding.hint}")
         lines.append("")
-    verdicts = {0: "PROVEN", 1: "FAILED", 3: "WAITING ON REVIEW"}
+    # Only the full pipeline, reviews included, earns the word proven.
+    passed = "PROVEN" if run.profile == FULL_PROFILE else "STATIC CHECKS PASSED (reviews not run)"
+    verdicts = {0: passed, 1: "FAILED", 3: "WAITING ON REVIEW"}
     lines.append(f"Result: {verdicts[run.exit_code]}")
     if run.next_actions:
         lines.append("Next:")
