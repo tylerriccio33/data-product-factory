@@ -9,7 +9,8 @@ balances and activity windows with subtly different rules.
 ## Grain
 
 `customer_profile` has one row per customer whose relationship is still open. `product_holdings`
-has one row per customer and product type that they hold in a non-closed account.
+has one row per customer in `customer_profile` and product type that they hold in a non-closed
+account.
 
 ## Usage
 

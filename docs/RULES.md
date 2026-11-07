@@ -22,6 +22,7 @@ per pipeline gate (`severity: {RULE: warning}`), and a waiver can silence a rule
 | grain.proof | deterministic | Statically prove each output's grain from GROUP BYs, keys, and to-one joins |
 | lineage.policy | deterministic | Column-level lineage proves sensitive data is classified, or never published |
 | review.agent | agentic | Verify a coding agent's verdict: bound to these inputs, complete, and cited |
+| runtime.duckdb | deterministic | Run setup, build, and every check on DuckDB with fixtures; publish only if clean |
 | sla.budget | deterministic | The promised freshness is achievable given input SLAs and the build schedule |
 | sql.lint | deterministic | Parse every model, then run all registered SQL lint rules |
 
@@ -104,5 +105,12 @@ in `factory.yaml`; see [PLUGINS.md](PLUGINS.md).
 | TRINO003 | sql.lint | A selected column is neither grouped nor aggregated | Add it to GROUP BY, or aggregate it. |
 | EXT001 | command | An external gate reported a problem |  |
 | EXT002 | command | An external gate failed to run or produced unreadable output |  |
+| RUNTIME001 | runtime.duckdb | The DuckDB runtime is not installed | `uv sync --extra runtime`, or remove the gate from the pipeline. |
+| RUNTIME002 | runtime.duckdb | A source table has no fixture, so the runtime would prove nothing | Add `fixtures/<catalog>/<table>.csv`. See docs/RUNTIME.md. |
+| RUNTIME003 | runtime.duckdb | A setup, build, or publish statement cannot be transpiled faithfully or failed to run | Fix the SQL, or rewrite it in a form DuckDB can express. |
+| RUNTIME004 | runtime.duckdb | A generated check returned violating rows on the fixtures (warning-severity checks warn only) | Fix the model or contract, or an unrealistic fixture. |
+| RUNTIME005 | runtime.duckdb | A fixture is invalid or could not be loaded | Match the catalog's columns, types, and NOT NULLs. |
+| RUNTIME006 | runtime.duckdb | A check could not be transpiled or run, so it counts as failed | Fix the check SQL. |
+| RUNTIME007 | runtime.duckdb | A product was not run because an upstream product did not publish | Fix the upstream product first. |
 | WAIVER001 | pipeline (waiver audit) | A waiver has expired |  |
 | WAIVER002 | pipeline (waiver audit) | A waiver no longer matches any finding |  |

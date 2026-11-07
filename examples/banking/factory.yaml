@@ -28,7 +28,7 @@ artifacts: [catalog, docs, masked_views]
 pipeline:
   profiles:
     fast: [static, policy]
-    full: [static, policy, review]
+    full: [static, policy, runtime, review]
   stages:
     - name: static
       gates:
@@ -62,6 +62,11 @@ pipeline:
             format: dpf
             deterministic: true
             inputs: [tools/check_owner.py]
+    - name: runtime
+      gates:
+        # Runs the bundle on DuckDB against fixtures/. Needs `uv sync --extra runtime`.
+        - uses: runtime.duckdb
+          needs: [codegen.verify]
     - name: review
       gates:
         - uses: review.agent

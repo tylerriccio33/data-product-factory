@@ -6,7 +6,7 @@ have details.
 ## What this repo is
 
 `dpf` is a static compiler for data products (SQL models, YAML contract, docs) into Trino SQL
-bundles. Nothing connects to a database and nothing generated is executed. Do not add a runtime.
+bundles. Nothing in the factory connects to a database. The one exception is the optional, test-only DuckDB runtime (`dpf run`, gate `runtime.duckdb`, `docs/RUNTIME.md`): it derives DuckDB SQL from the bundle at run time and never changes the bundle. Do not add other runtimes or deployment targets.
 Run it with `uv run dpf ...`.
 
 ## Working in a factory project (examples/banking, or any dir with factory.yaml)
@@ -45,7 +45,7 @@ Rules:
   Prefer fixing the finding. Expired waivers are errors.
 - Don't silence a rule with `severity` or `allow_failure` in `factory.yaml` to get a green run.
 - Exit codes: 0 proven, 1 findings to fix, 2 usage or config error (read the `error:` line),
-  3 waiting only on a review.
+  3 waiting only on a review, 4 (`dpf run` only) a check failed so nothing was published.
 - Passing means the text is consistent, not that the SQL works on Trino or the data is right.
   Say that when reporting.
 

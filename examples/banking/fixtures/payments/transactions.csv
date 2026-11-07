@@ -1,0 +1,13 @@
+transaction_id,account_id,customer_id,event_at,amount,direction,channel,merchant_category,status
+T001,A001,C001,2025-05-31 21:40:00,52.10,debit,card,grocery,posted
+T002,A001,C001,2025-05-15 08:00:00,3100.00,credit,ach,,posted
+T003,A001,C001,2025-05-02 19:20:00,240.00,debit,zelle,,posted
+T004,A003,C001,2025-04-18 13:00:00,610.25,debit,card,travel,posted
+T005,A001,C001,2025-01-10 10:00:00,75.00,debit,card,grocery,posted
+T006,A004,C002,2025-05-28 12:30:00,18.75,debit,card,dining,posted
+T007,A004,C002,2025-05-01 07:00:00,1450.00,credit,ach,,posted
+T008,A005,C002,2025-05-20 17:45:00,230.00,debit,card,retail,reversed
+T009,A006,C003,2025-04-30 09:00:00,8000.00,credit,wire,,posted
+T010,A009,C004,2025-03-20 14:00:00,300.00,debit,atm,,posted
+T011,A009,C004,2025-03-05 09:00:00,120.00,credit,ach,,posted
+T012,A013,C007,2025-05-29 11:00:00,200.00,debit,ach,,pending

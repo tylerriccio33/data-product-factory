@@ -1,0 +1,7 @@
+case_ref,cust_ref,opened_ts,topic,is_complaint,notes
+K001,C004,2025-04-02 09:30:00,Fees,Y,Charged an overdraft fee twice
+K002, C004 ,2025-05-10 14:00:00, Overdraft ,y,Second complaint about fees
+K003, ,2025-05-11 10:00:00,Unknown,Y,Caller gave no customer reference
+K004,C001,not a timestamp,billing,N,Bad export row
+K005,C002,2025-05-20 16:00:00,Card,N,Replacement card
+K006,C004,2024-10-01 12:00:00,Fees,Y,Outside the 180 day window

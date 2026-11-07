@@ -128,7 +128,8 @@ outputs:
       sql: SELECT customer_id FROM customer_profile WHERE card_limit > 0 AND card_balance > card_limit
         * 2
   product_holdings:
-    description: One row per customer and product type held in a non-closed account.
+    description: One row per customer with an open relationship and product type held in a non-closed
+      account.
     grain:
     - customer_id
     - product_type

@@ -247,6 +247,8 @@ class FactoryConfig(Strict):
     name: str
     products_dir: str = "products"
     releases_dir: str = "releases"
+    # Source-table test data for the local runtime: <fixtures_dir>/<catalog>/<table>.csv
+    fixtures_dir: str = "fixtures"
     catalogs: dict[str, CatalogConfig] = Field(default_factory=dict)
     environments: dict[str, EnvironmentConfig]
     verify_environment: str = "ci"

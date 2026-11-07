@@ -1,0 +1,8 @@
+customer_id,full_name,email,ssn,date_of_birth,state,segment,kyc_status,onboarded_at,closed_at
+C001,Ada Okafor,ada.okafor@example.test,000-00-0001,1985-03-14,VA,affluent,verified,2019-02-11 10:00:00,
+C002,Ben Marsh,ben.marsh@example.test,000-00-0002,1998-11-02,TX,mass,verified,2022-07-19 15:30:00,
+C003,Cara Lindqvist,cara.lindqvist@example.test,000-00-0003,1958-06-21,NY,private,verified,2010-01-05 09:00:00,
+C004,Dan Whitfield,dan.whitfield@example.test,000-00-0004,1971-09-30,OH,mass,verified,2016-04-22 11:45:00,
+C005,Eve Santoro,eve.santoro@example.test,000-00-0005,1980-01-17,CA,mass,verified,2018-08-08 08:00:00,2025-03-10 12:00:00
+C006,Finn Aberg,finn.aberg@example.test,000-00-0006,,WA,affluent,pending,2025-05-20 13:20:00,
+C007,Gia Romano,gia.romano@example.test,000-00-0007,1992-12-25,IL,mass,verified,2021-03-03 16:10:00,

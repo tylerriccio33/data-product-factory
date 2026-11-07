@@ -15,6 +15,11 @@ dependencies = [
 [project.scripts]
 dpf = "dpf.cli:main"
 
+[project.optional-dependencies]
+runtime = [
+    "duckdb>=2.0.0",
+]
+
 [build-system]
 requires = ["uv_build>=0.12.2,<0.13.0"]
 build-backend = "uv_build"
@@ -24,6 +29,7 @@ module-name = "dpf"
 
 [dependency-groups]
 dev = [
+    "duckdb>=2.0.0",
     "pyrefly>=1.4.1",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",

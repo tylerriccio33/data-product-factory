@@ -124,6 +124,55 @@ def verify(
     raise typer.Exit(run.exit_code)
 
 
+@app.command("run")
+def run_command(
+    product: str,
+    env: Env = None,
+    engine: Annotated[str, typer.Option("--engine", help="Local runtime engine")] = "duckdb",
+    as_json: AsJson = False,
+) -> None:
+    """Run a product's bundle on a local engine with fixtures; publish only if no check fails.
+
+    Exit 0 published, 1 could not run faithfully (missing fixtures, untranspilable SQL), 2 usage
+    or missing duckdb, 4 an ERROR check returned rows so nothing was published.
+    """
+    from dpf.runtime import RuntimeUnavailableError, create_engine
+    from dpf.runtime.runner import run_product
+
+    project = load_project()
+    if product not in project.products:
+        raise FactoryError(f"Unknown product {product!r}")
+    env_name = env or project.config.verify_environment
+    if env_name not in project.config.environments:
+        raise FactoryError(f"Unknown environment {env_name!r}")
+    try:
+        runtime = create_engine(engine)
+    except RuntimeUnavailableError as exc:
+        raise FactoryError(str(exc)) from exc
+    try:
+        report = run_product(project, ProjectAnalysis(project), product, env_name, runtime)
+    finally:
+        runtime.close()
+    if as_json:
+        _print(report.to_dict())
+    else:
+        typer.echo(f"{product} on {report.engine} ({env_name}): {report.status.upper()}")
+        for run in report.products:
+            typer.echo(f"  {run.product}: {run.status}")
+            for check in run.checks:
+                mark = {"passed": "ok", "failed": "FAIL", "error": "ERROR"}[check.status]
+                typer.echo(f"    [{mark}] {check.id} ({check.severity})")
+            for note in run.notes:
+                typer.echo(f"    approximation: {note}")
+        for issue in report.all_issues:
+            typer.echo(
+                f"{issue.severity.value.upper()} {issue.rule} {issue.product}: {issue.message}"
+            )
+        if report.exit_code == 4:
+            typer.echo("Not published: fix the failing checks (run `dpf explain RUNTIME004`).")
+    raise typer.Exit(report.exit_code)
+
+
 @app.command("compile")
 def compile_command(
     products: Products = None,

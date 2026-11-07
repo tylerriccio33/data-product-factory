@@ -10,7 +10,7 @@ and every finding has a rule ID with a documented fix (`dpf explain RULE`).
 
 ## Why static
 
-There is deliberately no runtime. `dpf` never connects to a database, never runs a query, and does
+The deployable factory has deliberately no runtime. `dpf` never connects to a database, never runs a query, and does
 not execute the checks it generates. That gives you:
 
 - Output that is byte-identical for identical inputs. A bundle is reviewable in a pull request and
@@ -87,6 +87,7 @@ To start a new project: `dpf init DIR --name NAME`, then `dpf new product NAME`.
 ```text
 factory.yaml                    environments, catalogs, plugins, artifacts, pipeline
 catalogs/<catalog>.yaml         source tables: physical name, columns, key, freshness SLA
+fixtures/<catalog>/<table>.csv  optional test data per source table, for `dpf run` and runtime.duckdb
 plugins/                        local plugins (optional)
 products/<product>/
   product.yaml                  name, version, owner, domain, description, tags, use_cases, consumes
@@ -153,6 +154,7 @@ rows), then 04. The factory does not run any of them and does not enforce that o
 | `dpf new product NAME` | Scaffold `product.yaml`, `contract.yaml`, `docs/README.md`, `models/`. |
 | `dpf check [PRODUCTS] [-f FORMAT] [-o FILE] [--env E] [--no-cache] [-g GATE]` | Fast inner loop: the `fast` profile, no reviews. |
 | `dpf verify [PRODUCTS] [-f FORMAT] [-o FILE] [--env E] [--no-cache]` | Full pipeline including reviews. Records evidence in `.dpf/evidence/`. |
+| `dpf run PRODUCT [--env E] [--engine duckdb] [--json]` | Optional local test runtime: run the bundle on DuckDB with `fixtures/`; publish only if no ERROR check returns rows. See [docs/RUNTIME.md](docs/RUNTIME.md). |
 | `dpf compile [PRODUCTS] [--env E] [--check] [--json]` | Write bundles. `--check` verifies existing bundles instead. |
 | `dpf contract sync PRODUCT [--output MODEL]... [--write]` | Generate `contract.yaml` from the SQL. |
 | `dpf contract diff PRODUCT [--json]` | Compare the contract with the latest earlier release and show the required bump. |
@@ -172,6 +174,10 @@ Report formats (`--format`): `text` (default), `json`, `sarif`, `junit`, `github
 defaults to `verify_environment` in `factory.yaml` (`ci` in the example); `compile --env prod`
 requires a release of each product.
 
+An optional local DuckDB runtime (`uv sync --extra runtime`) can exercise a bundle against fixtures;
+the bundle itself is unchanged and Trino stays the only deployment target. Read
+[docs/RUNTIME.md](docs/RUNTIME.md) for what that does and does not prove.
+
 Plugins, gates, and the pipeline are covered in [docs/PLUGINS.md](docs/PLUGINS.md). Every rule and
 built-in gate is listed in [docs/RULES.md](docs/RULES.md). Agent instructions are in
 [AGENTS.md](AGENTS.md).
@@ -184,6 +190,7 @@ built-in gate is listed in [docs/RULES.md](docs/RULES.md). Agent instructions ar
 | 1 | Findings to fix: a gate failed or errored, a load problem exists, or a command found a difference (`contract sync` diff, stale bundle, invalid evidence). |
 | 2 | Usage or configuration error: no `factory.yaml`, unknown product, rule, step, or environment, invalid config or plugin. Printed as `error: ...` on stderr. |
 | 3 | Waiting only on a review. Nothing is wrong; run the commands under `Next:` / `next_actions`. |
+| 4 | `dpf run` only: every check ran and an ERROR-severity check returned rows, so nothing was published. |
 
 If any gate failed, the exit is 1 even when other gates are waiting.
 
