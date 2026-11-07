@@ -14,13 +14,12 @@ does not catch a module name built at runtime, attribute access through `sys.mod
 module the plugin imports (only the plugin's own source file, or for a package every `.py` file in
 it, is scanned). It guards against accidents; the rest is on the author.
 
-**Frozen views, not internals.** Gates, lint rules and artifact generators receive a context made
-of frozen dataclasses defined in `dpf.plugins` (`ProductInfo`, `OutputInfo`, `ColumnInfo`,
-`ModelInfo`, `SourceInfo`, `CompiledInfo`). They contain only the fields listed below, as tuples and
-read-only mappings. The factory's own `Project`, `Product`, analyses and compiled bundle are never
-handed to a plugin, so they can change without breaking plugins. Built-in gates register through
-the same `add_*` methods, but receive a wider internal context (the full `Project`, analyses, and
-so on); that is the one difference between a built-in and a plugin.
+**Peers of the core checks: read everything, change nothing.** A plugin gate, lint rule or artifact
+generator can see all that a built-in check sees: every product, the dependency graph, every query
+as written, the compiled plan, the sources, the contracts. It sees them through frozen views
+defined in `dpf.plugins`, never through the factory's own `Project`, `Product` or analyses, so those
+can change without breaking plugins. The one difference from a built-in is the type of the
+context, not the information in it. See [What plugins can see](#what-plugins-can-see).
 
 **Registration only.** `register(registry, options)` receives a `PluginRegistry`: the `add_*`
 methods and nothing else (no lookups, no view of other plugins). Each is checked at registration and
@@ -32,7 +31,7 @@ way, so prefix yours (`bank.`, `BANK001`).
 
 | Extension point | You implement | You register with | It must guarantee |
 | --- | --- | --- | --- |
-| Gate | Subclass `Gate`: `id`, `run(ctx: GateContext) -> GateOutcome \| Iterable[Finding]`, optional `Config`, `kind`, `scope`, `extra_inputs` | `add_gate(GateClass)` | Same inputs, same findings (for `kind = DETERMINISTIC`). Reads only `ctx` and files under `ctx.root`. No side effects. A raise becomes `ERRORED` (`GATE000`), not a crash. |
+| Gate | Subclass `Gate`: `id`, `run(ctx: GateContext) -> GateOutcome \| Iterable[Finding]`, optional `Config`, `kind`, `scope`, `extra_inputs` | `add_gate(GateClass)` | Same inputs, same findings (for `kind = DETERMINISTIC`). Reads only `ctx` and files under the project root. No side effects. A raise becomes `ERRORED` (`GATE000`), not a crash. |
 | Lint rule | `fn(LintContext) -> Iterable[Finding]` | `add_lint_rule(rule_id, fn, doc=None)` | Pure and deterministic, one call per model. |
 | Rule docs | `RuleDoc(id, summary, explanation, fix)` | `add_rule_doc(doc)` | One doc per rule id; a repeat needs `override`. |
 | Catalog adapter | `fn(name, options, root) -> SourceCatalog` | `add_catalog_adapter(name, fn)` | Deterministic for the same files; read-only. |
@@ -48,33 +47,61 @@ The version changes only when something in `dpf.plugins.__all__` changes incompa
 exported by `dpf.plugins` is not part of the API.
 
 **Dependency direction.** Plugins depend on `dpf.plugins`; the factory (pipeline, built-in gates,
-project loading) depends on `dpf.plugins`. `dpf.plugins` depends on the factory only for a few names
+project loading) depends on `dpf.plugins`. `dpf.plugins.bridge` (the factory side of the views) is the only module that reads the core's objects, and plugins never import it. `dpf.plugins` otherwise depends on the factory only for a few names
 imported lazily (`Rubric`, `Criterion`, `CatalogAdapter`, the source catalog models) and for
-`load_registry` and `GateContext.compiled()`, which import the built-ins and codegen at call time.
+`load_registry`, which imports the built-ins at call time.
 `tests/test_plugin_boundary.py` checks this on the source.
 
-### What the contexts contain
+## What plugins can see
 
-Everything below is covered by `API_VERSION`.
+Gates, lint rules and artifact generators all get the same three things, through one shape:
+`ctx.project` (everything), `ctx.product` (the product being checked), and `ctx.env`. A lint rule also
+has `ctx.model`; a gate has `ctx.config`, `ctx.gate_id`, `ctx.finding(...)` and `ctx.bundle()`; an
+artifact generator has `ctx.options`. Every context has `ctx.plan()` (this product's plan in
+`ctx.env`), `ctx.read_text(relpath)` and `ctx.list_files(glob)`.
 
-| Type | Fields |
+**The guarantee.** Everything is read-only with no side effects. Views are frozen dataclasses holding
+tuples and read-only mappings. Anything mutable that you ask for is a private copy (`model.ast`,
+`product.pii_report()`), so editing it has no effect on the factory or on other plugins. A plugin
+has no way to write to the project, and must not (a gate that writes files breaks determinism).
+Everything below is covered by `API_VERSION`; the sqlglot tree in `model.ast` is sqlglot's API.
+
+| Type | What it gives you |
 | --- | --- |
-| `GateContext` | `root` (project root `Path`), `product`, `config` (your validated `Config`), `gate_id`, `env`, `compiled() -> CompiledInfo`, `finding(rule, message, severity=ERROR, file=None, line=None, hint=None)` |
-| `LintContext` | `product`, `model` |
-| `ArtifactContext` | `root`, `product`, `compiled`, `options` |
-| `ProductInfo` | `name`, `version`, `owner`, `domain`, `description`, `tags`, `rel_dir`, `outputs` (name to `OutputInfo`), `models` (name to `ModelInfo`), `sources` (`catalog.table` to `SourceInfo`), `upstream_products`, `freshness`, `schedule` (both `timedelta`), `lineage` (model, then column, to the terminal `table.column` strings) |
-| `OutputInfo` | `name`, `description`, `grain`, `columns` |
-| `ColumnInfo` | `name`, `type`, `nullable`, `classification`, `description` |
-| `ModelInfo` | `name`, `path`, `sql`, `ast` (a private copy of the sqlglot statement, or `None` if it does not parse) |
-| `SourceInfo` / `SourceColumnInfo` | `name`, `physical`, `kind`, `description`, `primary_key`, `columns`; columns have `name`, `type`, `nullable`, `description`, `tags` |
-| `CompiledInfo` | `env`, `setup_statements`, `build_statements`, `publish_statements`, `checks` (`CheckInfo`: `id`, `output`, `severity`, `description`, `sql`), `published_name(table)` |
-| `RunSummary` | `profile`, `exit_code`, `results` (`GateResult`), `load_findings`, `next_actions`, `warnings`, `for_product(name)` |
+| `ProjectInfo` (`ctx.project`) | `root`, `products` (all of them, built on first access), `product(name)`, `topo_order`, `upstream(name)`, `consumers(name)`, `closure(name)`, `environments` (`EnvironmentInfo`), `catalogs` (`CatalogInfo`, all source tables), `source("catalog.table")`, `default_env`, `read_text(relpath)`, `list_files(glob)` |
+| `ProductInfo` | `name`, `version`, `owner`, `domain`, `description`, `tags`, `use_cases`, `rel_dir`, `readme`, `waivers`, `outputs`, `sla`, `models`, `consumed_sources`, `consumed_products`, `lineage` (terminal), `grain_proofs`, `pii_report()`, `plan(env=None)` |
+| `OutputInfo` / `ColumnInfo` / `CustomCheckInfo` | The full contract: `grain`, `min_rows`, table layout (`partitioning`, `sorted_by`, `format`), custom checks; per column `type`, `nullable`, `classification`, `description`, `accepted_values`, `min`, `max`, `references` |
+| `ModelInfo` | `name`, `path`, `sql` (exactly as written, comments included), `lines`, `ast` (a copy), `refs`, `columns`, `types` (inferred), `lineage` (direct), `row_influence`, `keys` (provable unique column sets), `comments`, `grep(regex)`, `rendered_sql(env=None)` |
+| `PlanInfo` (`ctx.plan()`) | `env`, `models` (in build order, each with `rendered_sql`), `setup_statements`, `build_statements`, `publish_statements`, `checks`, `core_files` (`01_`-`04_`), and name resolution: `published_name`, `staging_name`, `intermediate_name`, `source_name` |
+| `SourceInfo` | `name`, `physical`, `kind`, `modeled`, `description`, `primary_key`, `freshness_sla`, `stream` (`event_time`, `allowed_lateness`), `columns` (with `tags`) |
+| `GrainProof` | `output`, `grain`, `proven` (False means no proof was found, not that the grain is wrong), `provable_keys` |
+| `RunSummary` | What hooks and reporters get: `profile`, `exit_code`, `results`, `load_findings`, `next_actions`, `warnings`, `for_product(name)` |
 
-The `sqlglot` tree in `ModelInfo.ast` is sqlglot's API, versioned by sqlglot. `Finding`,
-`GateOutcome`, `GateResult`, `RuleDoc`, `Rubric` and the catalog models are data you build or read;
-they are part of the API too. Pydantic's own interface on them is not.
+**Comments and grep.** `model.comments` returns every comment with `line`, `column`, `text` and
+`kind`. `model.grep(regex)` returns `GrepMatch(line, column, text, line_text, region)` where `region`
+is `code`, `string` or `comment`. Both come from a small SQL lexer that understands `'strings'`,
+`"identifiers"` (a doubled quote escapes) and both comment styles, so a `--` inside a string is not a
+comment. A quoted identifier counts as code. A regex that spans regions is classified by where it
+starts.
 
-The full public surface is `dpf.plugins.__all__`.
+**Line numbers.** Nodes of `model.ast` carry their source line; `node_line(node)` reads it, and
+`ctx.finding(rule, message, node=node)` on a `LintContext` uses it. Pass `line=` to override.
+
+**Files.** `read_text` and `list_files` work on anything under the project root and raise
+`PluginError` for a path that escapes it (`..`, absolute paths, symlinks out). `.git`, `.dpf`,
+`.venv` and `__pycache__` are skipped by `list_files`. A gate that reads a file the factory does not
+model should return its hash from `extra_inputs`, so `dpf prove` notices when it changes.
+
+**Plan and bundle.** `plan.core_files` is the four generated SQL files. `GateContext.bundle()` is the
+complete bundle, artifacts included. An artifact generator cannot see the bundle it contributes to
+(that would recurse), only `plan.core_files`.
+
+**Cost.** Views are built lazily and shared across a run: the plan, rendered SQL, grain proofs and
+PII report are computed the first time something asks for them.
+
+**Not exposed.** Expression-level type inference (the built-in `integer_division` rule uses it;
+`model.types` covers output columns only), the `qualified` AST, review packets and verdicts, release
+manifests, and the evidence files.
 
 ## The five forms
 
@@ -252,7 +279,7 @@ Gate class attributes:
 | `kind` | `GateKind.DETERMINISTIC` | `DETERMINISTIC` (pure function of its inputs), `AGENTIC` (outside judgement, evidence checked), or `EXTERNAL` (may not be reproducible). |
 | `scope` | `InputScope.CLOSURE` | What evidence covers: `CLOSURE` is the product, its upstream products, and their source schemas; `PROJECT` is every product (for gates that look at consumers). |
 | `Config` | `EmptyConfig` | A pydantic model validating the gate's `with:` block. Use `extra="forbid"`. Validated for the whole pipeline before anything runs. |
-| `extra_inputs(ctx)` | `None` | Method. Return anything else the answer depends on (a JSON-able value), such as the hash of a file under `ctx.root`. It goes into evidence. |
+| `extra_inputs(ctx)` | `None` | Method. Return anything else the answer depends on (a JSON-able value), such as the hash of a file under the project root. It goes into evidence. |
 
 A lint rule is a function instead of a gate: `fn(ctx: LintContext)` yields `Finding`s and runs
 inside `sql.lint`. `ctx.model.ast` is the parsed statement.

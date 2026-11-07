@@ -29,7 +29,7 @@ from dpf.pipeline import (
     plan_pipeline,
     run_pipeline,
 )
-from dpf.plugins.views import run_summary
+from dpf.plugins.bridge import run_summary
 from dpf.project import Project, load_project
 from dpf.review import build_packet, review_steps
 from dpf.sql.analysis import ProjectAnalysis

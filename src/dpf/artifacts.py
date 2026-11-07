@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from dpf.plugins.api import ArtifactContext
+from dpf.plugins.api import CoreArtifactContext
 from dpf.project import Product, Project
 from dpf.sql.analysis import ProductAnalysis
 
@@ -62,7 +62,7 @@ def catalog_entry(
     }
 
 
-def pii_lineage_artifact(ctx: ArtifactContext) -> dict[str, str]:
+def pii_lineage_artifact(ctx: CoreArtifactContext) -> dict[str, str]:
     """Where each sensitive source column went, and how each output column was classified."""
     from dpf.pii import pii_report
 
@@ -70,7 +70,7 @@ def pii_lineage_artifact(ctx: ArtifactContext) -> dict[str, str]:
     return {"pii_lineage.json": json.dumps(report, indent=2, sort_keys=True) + "\n"}
 
 
-def catalog_artifact(ctx: ArtifactContext) -> dict[str, str]:
+def catalog_artifact(ctx: CoreArtifactContext) -> dict[str, str]:
     from dpf.pii import pii_report
 
     product = ctx.compiled.product
@@ -86,7 +86,7 @@ def catalog_artifact(ctx: ArtifactContext) -> dict[str, str]:
     return {"catalog.json": json.dumps(entry, indent=2, sort_keys=True) + "\n"}
 
 
-def docs_artifact(ctx: ArtifactContext) -> dict[str, str]:
+def docs_artifact(ctx: CoreArtifactContext) -> dict[str, str]:
     product = ctx.compiled.product
     entry = catalog_entry(ctx.project, ctx.project_analysis.of(product.name), product)
     lines = [

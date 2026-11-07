@@ -25,8 +25,8 @@ from dpf.contracts import Bump, actual_bump, diff_contracts
 from dpf.findings import Finding, GateOutcome, Severity
 from dpf.models import parse_semver
 from dpf.monitors import MONITORS_JSON, SNAPSHOTS_SUFFIX, expected_monitor_ids
-from dpf.plugins import views
-from dpf.plugins.api import Gate, GateContext, InputScope
+from dpf.plugins import bridge
+from dpf.plugins.api import CoreGateContext, Gate, InputScope
 from dpf.sql.analysis import (
     DIALECT,
     PLACEHOLDER_TYPE,
@@ -43,24 +43,20 @@ class LintGate(Gate):
     id = "sql.lint"
     summary = "Parse every model, then run all registered SQL lint rules"
 
-    def run(self, ctx: GateContext) -> Iterator[Finding]:
-        from dpf.plugins.api import LintContext
+    def run(self, ctx: CoreGateContext) -> Iterator[Finding]:
+        from dpf.plugins.api import CoreLintContext
 
         yield from ctx.analysis.findings
-        public_product: views.ProductInfo | None = None
         for model in ctx.analysis.models.values():
             if model.ast is None:
                 continue
-            lint = LintContext(ctx.project, ctx.product, ctx.analysis, model)
+            lint = CoreLintContext(ctx.project, ctx.product, ctx.analysis, model)
             for rule in ctx.project.registry.lint_rules.values():
                 if rule.plugin == "builtin":
                     yield from rule.value(lint)
                 else:
                     # Plugin rules see the frozen public view, never the factory's own objects.
-                    if public_product is None:
-                        public_product = views.product_info(ctx.project, ctx.analysis)
-                    public = views.LintContext(public_product, views.model_info(model))
-                    yield from rule.value(public)
+                    yield from rule.value(bridge.lint_context(ctx, model.model.name))
 
         used = {r.dependency for m in ctx.analysis.models.values() for r in m.refs}
         spec = ctx.product.spec.consumes
@@ -81,7 +77,7 @@ class CodegenVerifyGate(Gate):
     summary = "The bundle is reproducible, valid Trino, stays in its footprint, and is complete"
     version = "2"
 
-    def run(self, ctx: GateContext) -> Iterator[Finding]:
+    def run(self, ctx: CoreGateContext) -> Iterator[Finding]:
         name = ctx.product.name
 
         def render() -> dict[str, str]:
@@ -172,7 +168,7 @@ class CodegenVerifyGate(Gate):
                             file=f"{ctx.product.rel_dir}/contract.yaml",
                         )
 
-    def _footprint(self, ctx: GateContext, compiled) -> set[tuple[str, ...]]:
+    def _footprint(self, ctx: CoreGateContext, compiled) -> set[tuple[str, ...]]:
         naming = compiled.naming
         name = ctx.product.name
         allowed: set[tuple[str, ...]] = set()
@@ -193,7 +189,7 @@ class ContractSchemaGate(Gate):
     id = "contract.schema"
     summary = "Each model statically produces exactly the contracted columns and provable types"
 
-    def run(self, ctx: GateContext) -> Iterator[Finding]:
+    def run(self, ctx: CoreGateContext) -> Iterator[Finding]:
         contract_file = f"{ctx.product.rel_dir}/contract.yaml"
         outputs = ctx.product.contract.outputs
         if not outputs:
@@ -271,7 +267,7 @@ class ContractSchemaGate(Gate):
         yield from self._outer_join_nulls(ctx)
         yield from self._custom_checks(ctx)
 
-    def _outer_join_nulls(self, ctx: GateContext) -> Iterator[Finding]:
+    def _outer_join_nulls(self, ctx: CoreGateContext) -> Iterator[Finding]:
         for name, output in sorted(ctx.product.contract.outputs.items()):
             analysis = ctx.analysis.models.get(name)
             query = analysis.qualified if analysis else None
@@ -301,7 +297,7 @@ class ContractSchemaGate(Gate):
                         hint="Wrap it in COALESCE, or declare it nullable.",
                     )
 
-    def _custom_checks(self, ctx: GateContext) -> Iterator[Finding]:
+    def _custom_checks(self, ctx: CoreGateContext) -> Iterator[Finding]:
         schema = schema_for(ctx.project, ctx.product)
         schema["model"][ctx.product.name] = {
             name: dict.fromkeys(model.columns, PLACEHOLDER_TYPE)
@@ -334,7 +330,7 @@ class LineagePolicyGate(Gate):
     summary = "Column-level lineage proves sensitive data is classified, or never published"
     Config = LineagePolicyConfig
 
-    def run(self, ctx: GateContext) -> Iterator[Finding]:
+    def run(self, ctx: CoreGateContext) -> Iterator[Finding]:
         from dpf.pii import violations
 
         contract_file = f"{ctx.product.rel_dir}/contract.yaml"
@@ -351,7 +347,7 @@ class GrainProofGate(Gate):
     id = "grain.proof"
     summary = "Statically prove each output's grain from GROUP BYs, keys, and to-one joins"
 
-    def run(self, ctx: GateContext) -> Iterator[Finding]:
+    def run(self, ctx: CoreGateContext) -> Iterator[Finding]:
         for name, output in sorted(ctx.product.contract.outputs.items()):
             model = ctx.analysis.models.get(name)
             if model is None or model.qualified is None:
@@ -372,7 +368,7 @@ class SlaBudgetGate(Gate):
     id = "sla.budget"
     summary = "The promised freshness is achievable given input SLAs and the build schedule"
 
-    def run(self, ctx: GateContext) -> Iterator[Finding]:
+    def run(self, ctx: CoreGateContext) -> Iterator[Finding]:
         contract_file = f"{ctx.product.rel_dir}/contract.yaml"
         sla = ctx.product.contract.sla
         if sla.freshness < sla.schedule:
@@ -434,7 +430,7 @@ class DocsCoverageGate(Gate):
     summary = "Every output and column is documented, and the README is complete and not stale"
     Config = DocsConfig
 
-    def run(self, ctx: GateContext) -> Iterator[Finding]:
+    def run(self, ctx: CoreGateContext) -> Iterator[Finding]:
         product = ctx.product
         readme_path = f"{product.rel_dir}/docs/README.md"
         contract_file = f"{product.rel_dir}/contract.yaml"
@@ -484,10 +480,10 @@ class ContractSemverGate(Gate):
     id = "contract.semver"
     summary = "The version bump is at least as large as the contract diff requires"
 
-    def extra_inputs(self, ctx: GateContext) -> object:
+    def extra_inputs(self, ctx: CoreGateContext) -> object:
         return ctx.project.baseline_version(ctx.product.name, ctx.product.spec.version)
 
-    def run(self, ctx: GateContext) -> GateOutcome:
+    def run(self, ctx: CoreGateContext) -> GateOutcome:
         name, version = ctx.product.name, ctx.product.spec.version
         findings: list[Finding] = []
         metrics: dict[str, object] = {}
@@ -531,7 +527,7 @@ class ReleaseImmutableGate(Gate):
     id = "contract.immutable"
     summary = "A version that was already released cannot change"
 
-    def run(self, ctx: GateContext) -> Iterator[Finding]:
+    def run(self, ctx: CoreGateContext) -> Iterator[Finding]:
         name, version = ctx.product.name, ctx.product.spec.version
         manifest = ctx.project.release_manifest(name, version)
         if manifest and manifest["product_hash"] != ctx.project.product_hash(name):
@@ -548,7 +544,7 @@ class ConsumersGate(Gate):
     summary = "Downstream products still resolve against this contract, and pin its major version"
     scope = InputScope.PROJECT
 
-    def run(self, ctx: GateContext) -> Iterator[Finding]:
+    def run(self, ctx: CoreGateContext) -> Iterator[Finding]:
         name = ctx.product.name
         contract_file = f"{ctx.product.rel_dir}/contract.yaml"
         for dependency in ctx.product.spec.consumes.products:
@@ -597,7 +593,7 @@ class DocExamplesGate(Gate):
     id = "docs.examples"
     summary = "Every SQL example in the README resolves against the contracts, so docs can't rot"
 
-    def run(self, ctx: GateContext) -> Iterator[Finding]:
+    def run(self, ctx: CoreGateContext) -> Iterator[Finding]:
         readme = ctx.product.readme
         if readme is None:
             return

@@ -91,8 +91,8 @@ def masked_views(ctx: ArtifactContext) -> dict[str, str]:
                 )
             else:
                 projections.append(f"  {quoted}")
-        target = ctx.compiled.published_name(f"{name}_masked")
-        source = ctx.compiled.published_name(name)
+        target = ctx.plan().published_name(f"{name}_masked")
+        source = ctx.plan().published_name(name)
         body = ",\n".join(projections)
         statements.append(f"CREATE OR REPLACE VIEW {target} AS\nSELECT\n{body}\nFROM {source};\n")
     return {"05_masked_views.sql": "\n".join(statements)}

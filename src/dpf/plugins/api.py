@@ -1,8 +1,8 @@
 """The base classes behind the plugin API, plus the factory's own full-access contexts.
 
 Plugins import everything from `dpf.plugins` (and may not import this module: the loader rejects
-it). `GateContext`, `LintContext` and `ArtifactContext` below are the INTERNAL contexts that
-built-in gates and generators receive. Plugin code receives the frozen views in
+it). `CoreGateContext`, `CoreLintContext` and `CoreArtifactContext` below are the INTERNAL
+contexts that built-in gates and generators receive. Plugin code receives the frozen views in
 `dpf.plugins.views` instead.
 
 Dependency rule: this module imports from the factory core only under TYPE_CHECKING, plus the
@@ -42,7 +42,7 @@ class EmptyConfig(BaseModel):
 
 
 @dataclass
-class GateContext:
+class CoreGateContext:
     project: Project
     product: Product
     analysis: ProductAnalysis
@@ -101,7 +101,7 @@ class RuleDoc:
 
 
 @dataclass
-class LintContext:
+class CoreLintContext:
     project: Project
     product: Product
     analysis: ProductAnalysis
@@ -114,7 +114,7 @@ LintRule = Callable[[views.LintContext], Iterable[Finding]]
 
 
 @dataclass
-class ArtifactContext:
+class CoreArtifactContext:
     project: Project
     project_analysis: ProjectAnalysis
     compiled: CompiledProduct

@@ -17,7 +17,7 @@ import json
 from typing import Any
 
 from dpf.codegen import CompiledProduct, quote
-from dpf.plugins.api import ArtifactContext
+from dpf.plugins.api import CoreArtifactContext
 from dpf.project import Product, Project
 
 MONITORS_JSON = "monitors.json"
@@ -174,5 +174,5 @@ def render_monitors(project: Project, compiled: CompiledProduct) -> dict[str, st
     }
 
 
-def monitors_artifact(ctx: ArtifactContext) -> dict[str, str]:
+def monitors_artifact(ctx: CoreArtifactContext) -> dict[str, str]:
     return render_monitors(ctx.project, ctx.compiled)
