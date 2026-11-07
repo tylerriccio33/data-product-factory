@@ -26,6 +26,8 @@ from dpf.findings import Severity
 from dpf.hashing import digest, hash_bytes
 from dpf.models import ContractOutput, EnvironmentConfig
 from dpf.plugins.api import ArtifactContext
+from dpf.plugins.registry import Registry
+from dpf.plugins.views import artifact_context
 from dpf.project import Product, Project
 from dpf.sql.analysis import DIALECT, ProjectAnalysis, Ref, parse_query, rewrite_tables
 
@@ -115,6 +117,13 @@ class CompiledProduct:
     build_statements: list[str]
     checks: list[CompiledCheck]
     publish_statements: list[str]
+
+
+def _run_artifact(registry: Registry, name: str, ctx: ArtifactContext) -> dict[str, str]:
+    """Built-in generators get the factory's context; plugin generators the frozen public view."""
+    generator = registry.artifact(name)  # raises the standard error for an unknown name
+    builtin = registry.artifacts[name].plugin == "builtin"
+    return generator(ctx if builtin else artifact_context(ctx))
 
 
 def physical_mapper(project: Project, product: Product, naming: Naming):
@@ -422,7 +431,7 @@ def render_bundle(
     }
     registry = project.registry
     for artifact in project.config.artifacts:
-        generated = registry.artifact(artifact)(ArtifactContext(project, analysis, compiled))
+        generated = _run_artifact(registry, artifact, ArtifactContext(project, analysis, compiled))
         for path, content in generated.items():
             if path in files or path == MANIFEST:
                 raise FactoryError(f"Artifact {artifact!r} tried to overwrite {path}")

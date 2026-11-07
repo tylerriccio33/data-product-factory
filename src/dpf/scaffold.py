@@ -58,8 +58,7 @@ README = """\
 PLUGIN = '''\
 """Plugin {name}. Enable it in factory.yaml under plugins: [{{path: plugins/{name}.py}}]."""
 
-from dpf.findings import Finding, Severity
-from dpf.plugins.api import Gate, GateContext, LintContext, RuleDoc
+from dpf.plugins import Gate, GateContext, LintContext, PluginRegistry, RuleDoc, Severity
 
 DPF_API_VERSION = 1
 
@@ -71,7 +70,7 @@ class ExampleGate(Gate):
     summary = "Describe what this gate proves"
 
     def run(self, ctx: GateContext):
-        if not ctx.product.spec.tags:
+        if not ctx.product.tags:
             yield ctx.finding("{upper}001", "Products should have tags", Severity.WARNING)
 
 
@@ -80,7 +79,7 @@ def example_rule(ctx: LintContext):
     return []
 
 
-def register(registry, options):
+def register(registry: PluginRegistry, options: dict) -> None:
     registry.add_gate(ExampleGate)
     registry.add_lint_rule(
         "{name}.example_rule",

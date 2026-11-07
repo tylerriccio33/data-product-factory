@@ -25,6 +25,7 @@ from dpf.contracts import Bump, actual_bump, diff_contracts
 from dpf.findings import Finding, GateOutcome, Severity
 from dpf.models import parse_semver
 from dpf.monitors import MONITORS_JSON, SNAPSHOTS_SUFFIX, expected_monitor_ids
+from dpf.plugins import views
 from dpf.plugins.api import Gate, GateContext, InputScope
 from dpf.sql.analysis import (
     DIALECT,
@@ -46,12 +47,20 @@ class LintGate(Gate):
         from dpf.plugins.api import LintContext
 
         yield from ctx.analysis.findings
+        public_product: views.ProductInfo | None = None
         for model in ctx.analysis.models.values():
             if model.ast is None:
                 continue
             lint = LintContext(ctx.project, ctx.product, ctx.analysis, model)
             for rule in ctx.project.registry.lint_rules.values():
-                yield from rule.value(lint)
+                if rule.plugin == "builtin":
+                    yield from rule.value(lint)
+                else:
+                    # Plugin rules see the frozen public view, never the factory's own objects.
+                    if public_product is None:
+                        public_product = views.product_info(ctx.project, ctx.analysis)
+                    public = views.LintContext(public_product, views.model_info(model))
+                    yield from rule.value(public)
 
         used = {r.dependency for m in ctx.analysis.models.values() for r in m.refs}
         spec = ctx.product.spec.consumes
@@ -521,9 +530,6 @@ class ContractSemverGate(Gate):
 class ReleaseImmutableGate(Gate):
     id = "contract.immutable"
     summary = "A version that was already released cannot change"
-
-    def cacheable(self, ctx: GateContext) -> bool:
-        return False
 
     def run(self, ctx: GateContext) -> Iterator[Finding]:
         name, version = ctx.product.name, ctx.product.spec.version

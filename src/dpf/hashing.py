@@ -1,4 +1,4 @@
-"""Canonical content hashing. Everything cacheable or provable is keyed by these digests."""
+"""Canonical content hashing. Everything provable is keyed by these digests."""
 
 from __future__ import annotations
 

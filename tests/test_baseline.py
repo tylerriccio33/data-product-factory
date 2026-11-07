@@ -24,7 +24,7 @@ def test_demo_has_no_unwaived_errors_and_one_waived_finding(root: Path) -> None:
 
 
 def test_full_profile_on_pristine_demo_only_waits_for_reviews(root: Path) -> None:
-    run = run_pipeline(load(root), profile="full", use_cache=False)
+    run = run_pipeline(load(root), profile="full")
     pending = {(r.product, r.gate_id) for r in run.results if r.status is Status.PENDING}
     assert pending == {
         ("customer_intel", "review.semantic"),
@@ -37,7 +37,7 @@ def test_full_profile_on_pristine_demo_only_waits_for_reviews(root: Path) -> Non
 
 
 def test_fair_lending_review_only_applies_to_model_input_products(root: Path) -> None:
-    run = run_pipeline(load(root), profile="full", use_cache=False)
+    run = run_pipeline(load(root), profile="full")
     ci_gates = {r.gate_id for r in run.for_product("customer_intel")}
     as_gates = {r.gate_id for r in run.for_product("attrition_signals")}
     assert "review.fair_lending" not in ci_gates

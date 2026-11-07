@@ -156,13 +156,6 @@ def test_semver003_when_a_released_version_changes_in_place(released: Path) -> N
     assert result(run, "customer_intel", "contract.immutable").status is Status.FAILED
 
 
-def test_semver003_is_not_cached_so_it_cannot_be_hidden(released: Path) -> None:
-    project = load(released)
-    assert run_pipeline(project, ["customer_intel"], "fast").exit_code == 0
-    sub(released, f"{CI}/docs/README.md", "## Purpose", "## Purpose\n")
-    assert findings_of(run_pipeline(load(released), ["customer_intel"], "fast"), "SEMVER003")
-
-
 def test_ensure_deployable_requires_a_matching_release_in_prod(released: Path) -> None:
     project = load(released)
     ensure_deployable(project, "customer_intel", "prod")
@@ -181,7 +174,7 @@ def test_ensure_deployable_rejects_unreleased_edits(released: Path) -> None:
 def test_evidence_proves_then_detects_drift_and_tampering(released: Path) -> None:
     project = load(released)
     approve_everything(released, "customer_intel")
-    run = run_pipeline(load(released), ["customer_intel"], "full", use_cache=False)
+    run = run_pipeline(load(released), ["customer_intel"], "full")
     assert run.exit_code == 0, [(r.gate_id, r.status) for r in run.results]
     path = write_evidence(project, "customer_intel", run)
     proof = prove(load(released), "customer_intel")

@@ -75,7 +75,7 @@ def load(root: Path) -> Project:
 
 
 def fast(root: Path, **kwargs: Any) -> PipelineRun:
-    return run_pipeline(load(root), profile="fast", use_cache=False, **kwargs)
+    return run_pipeline(load(root), profile="fast", **kwargs)
 
 
 def all_findings(run: PipelineRun) -> list[Finding]:

@@ -26,8 +26,7 @@ per pipeline gate (`severity: {RULE: warning}`), and a waiver can silence a rule
 | sla.budget | deterministic | The promised freshness is achievable given input SLAs and the build schedule |
 | sql.lint | deterministic | Parse every model, then run all registered SQL lint rules |
 
-`kind` is one of `deterministic`, `agentic`, `external`. Only deterministic gates are cached by
-default. Gates added by plugins appear in `dpf plugins list` with the plugin that provided them.
+`kind` is one of `deterministic`, `agentic`, `external`. Gates added by plugins appear in `dpf plugins list` with the plugin that provided them.
 The default pipeline is `static` (everything except `review.agent` and `command`) followed by
 `review` (`review.semantic`, then `review.adversarial`). A project can replace it under `pipeline:`
 in `factory.yaml`; see [PLUGINS.md](PLUGINS.md).

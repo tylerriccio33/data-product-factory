@@ -35,8 +35,8 @@ in `factory.yaml`). Sources are shared between products, so fixtures live with t
   `nullable: false` is rejected (`RUNTIME005`).
 - Upstream products need no fixture: they are built from their own sources and published first.
 
-A source in the closure with no fixture is `RUNTIME002`, never an empty-table pass. The gate's cache
-key includes the fixture files, the DuckDB version, and the environment.
+A source in the closure with no fixture is `RUNTIME002`, never an empty-table pass. The gate's evidence
+records the fixture files, the DuckDB version, and the environment.
 
 Write fixtures that include the uncomfortable cases: a closed customer who still owns an open
 account, a blank customer reference, a customer with no accounts, a pending or reversed
@@ -78,7 +78,7 @@ A pass does not prove:
 - **The data is right.** Fixtures are small and written by hand. They exercise logic; they say
   nothing about production volumes, skew, late data, or real value ranges.
 - **Freshness is real.** The freshness check compares fixture timestamps with the pinned `as_of`.
-  Environments with `as_of: now` use the wall clock, and their gate results are not cached.
+  Environments with `as_of: now` use the wall clock.
 - **Cross-catalog behaviour.** Everything runs in one process with in-memory catalogs, not
   separate metastores, permissions, or concurrent writers.
 

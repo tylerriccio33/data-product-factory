@@ -26,7 +26,6 @@ def review(root: Path, product: str = "customer_intel", only: set[str] | None = 
         load(root),
         [product],
         "full",
-        use_cache=False,
         only_gates=only or {"review.semantic", "review.adversarial", "review.fair_lending"},
     )
 

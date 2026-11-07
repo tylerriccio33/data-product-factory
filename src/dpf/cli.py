@@ -29,6 +29,7 @@ from dpf.pipeline import (
     plan_pipeline,
     run_pipeline,
 )
+from dpf.plugins.views import run_summary
 from dpf.project import Project, load_project
 from dpf.review import build_packet, review_steps
 from dpf.sql.analysis import ProjectAnalysis
@@ -54,13 +55,12 @@ Products = Annotated[list[str] | None, typer.Argument(help="Products (default: a
 Format = Annotated[str, typer.Option("--format", "-f", help="text, json, sarif, junit, github")]
 Output = Annotated[Path | None, typer.Option("--output", "-o", help="Write the report to a file")]
 Env = Annotated[str | None, typer.Option("--env", help="Environment from factory.yaml")]
-NoCache = Annotated[bool, typer.Option("--no-cache", help="Re-run even cached gates")]
 Gates = Annotated[list[str] | None, typer.Option("--gate", "-g", help="Only run these gates")]
 AsJson = Annotated[bool, typer.Option("--json", help="Print machine-readable JSON")]
 
 
 def _emit_run(project: Project, run: PipelineRun, fmt: str, output: Path | None) -> None:
-    report = project.registry.reporter(fmt)(run)
+    report = project.registry.reporter(fmt)(run_summary(run))
     if output:
         output.write_text(report + "\n")
     else:
@@ -95,14 +95,11 @@ def check(
     fmt: Format = "text",
     output: Output = None,
     env: Env = None,
-    no_cache: NoCache = False,
     gate: Gates = None,
 ) -> None:
     """The fast inner loop: every static gate, with no reviews."""
     project = load_project()
-    run = run_pipeline(
-        project, products, FAST_PROFILE, env, not no_cache, set(gate) if gate else None
-    )
+    run = run_pipeline(project, products, FAST_PROFILE, env, set(gate) if gate else None)
     _emit_run(project, run, fmt, output)
     raise typer.Exit(run.exit_code)
 
@@ -113,11 +110,10 @@ def verify(
     fmt: Format = "text",
     output: Output = None,
     env: Env = None,
-    no_cache: NoCache = False,
 ) -> None:
     """The whole pipeline, including agent reviews. Records evidence for each product."""
     project = load_project()
-    run = run_pipeline(project, products, FULL_PROFILE, env, not no_cache)
+    run = run_pipeline(project, products, FULL_PROFILE, env)
     for name in dict.fromkeys(r.product for r in run.results):
         write_evidence(project, name, run)
     _emit_run(project, run, fmt, output)
@@ -449,7 +445,7 @@ def review_status(products: Products = None, env: Env = None, as_json: AsJson = 
         for gate in stage.gates
         if gate.uses == "review.agent"
     }
-    run = run_pipeline(project, products, FULL_PROFILE, env, True, gates)
+    run = run_pipeline(project, products, FULL_PROFILE, env, gates)
     document = [
         {
             "product": r.product,

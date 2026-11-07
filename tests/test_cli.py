@@ -19,7 +19,7 @@ def invoke(*args: str):
 
 
 def test_check_passes_on_the_demo(chdir_root: Path) -> None:
-    result = invoke("check", "--no-cache")
+    result = invoke("check")
     assert result.exit_code == 0, result.output
     assert "Result: STATIC CHECKS PASSED (reviews not run)" in result.output
     assert "customer_intel" in result.output
@@ -311,7 +311,7 @@ def test_main_exits_two_outside_a_project(
 def test_main_passes_through_check_exit_codes(
     chdir_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(sys, "argv", ["dpf", "check", "--no-cache"])
+    monkeypatch.setattr(sys, "argv", ["dpf", "check"])
     with pytest.raises(SystemExit) as raised:
         main()
     assert raised.value.code == 0
@@ -421,9 +421,7 @@ def test_unknown_report_format_is_an_error(chdir_root: Path) -> None:
     assert "Unknown reporter" in str(result.exception)
 
 
-def test_text_report_shows_waivers_and_cache_state(chdir_root: Path) -> None:
-    invoke("check")
+def test_text_report_shows_waivers(chdir_root: Path) -> None:
     second = invoke("check")
-    assert "(cached)" in second.output
     assert "[waived]" in second.output
     assert AS

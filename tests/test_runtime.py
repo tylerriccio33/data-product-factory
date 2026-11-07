@@ -336,7 +336,6 @@ def gate_run(root: Path, product: str = "customer_intel"):
         load(root),
         [product],
         "full",
-        use_cache=False,
         only_gates={"codegen.verify", "runtime.duckdb"},
     )
 

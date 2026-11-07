@@ -29,11 +29,11 @@ class Status(StrEnum):
 
 
 class GateKind(StrEnum):
-    # Pure function of the fingerprinted inputs, so results may be cached and replayed.
+    # Pure function of its inputs, so the result is reproducible.
     DETERMINISTIC = "deterministic"
     # Judgement made outside the factory, with its evidence checked deterministically.
     AGENTIC = "agentic"
-    # Outside tooling that may or may not be reproducible, so it never caches by default.
+    # Outside tooling that may or may not be reproducible, so its result may not be reproducible.
     EXTERNAL = "external"
 
 
@@ -71,7 +71,6 @@ class GateResult(BaseModel):
     findings: list[Finding] = Field(default_factory=list)
     metrics: dict[str, Any] = Field(default_factory=dict)
     fingerprint: str = ""
-    cached: bool = False
     duration_ms: int = 0
     stage: str = ""
     next_action: str | None = None

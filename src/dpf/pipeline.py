@@ -1,4 +1,4 @@
-"""Runs configured gates over products: planning, caching, waivers, and final status."""
+"""Runs configured gates over products: planning, waivers, and final status."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date
+from typing import Any
 
 import sqlglot
 from pydantic import BaseModel, ValidationError
@@ -17,6 +18,7 @@ from dpf.findings import Finding, GateKind, GateOutcome, GateResult, Severity, S
 from dpf.hashing import digest
 from dpf.models import GateConfig, PipelineConfig, StageConfig
 from dpf.plugins.api import Gate, GateContext, InputScope, PipelineEvent
+from dpf.plugins.views import RunSummary, gate_context, run_summary
 from dpf.project import Product, Project
 from dpf.sql.analysis import ProductAnalysis, ProjectAnalysis
 
@@ -132,42 +134,26 @@ def scope_identity(ctx: GateContext, scope: InputScope) -> dict[str, str]:
     return {"closure": ctx.project.closure_hash(ctx.product.name)}
 
 
+def _visible_to(gate: Gate, ctx: GateContext) -> Any:
+    """Built-in gates get the factory's own context. Plugin gates get the frozen public view."""
+    return ctx if type(gate).__module__.startswith("dpf.") else gate_context(ctx)
+
+
 def fingerprint(planned: PlannedGate, ctx: GateContext) -> str:
-    """The identity of a gate's answer. Same fingerprint, same result, so it may be replayed."""
+    """Everything a gate's answer depends on. Evidence records it so `dpf prove` sees drift."""
     gate = planned.gate
     return digest(
         {
             "gate": gate.id,
             "product": ctx.product.name,
-            "gate_version": gate.version,
             "config": planned.validated.model_dump(mode="json"),
             "inputs": scope_identity(ctx, gate.scope),
-            "extra": gate.extra_inputs(ctx),
+            "extra": gate.extra_inputs(_visible_to(gate, ctx)),
             "env": ctx.env,
             "plugins": ctx.project.registry.identity,
             "toolchain": toolchain(),
         }
     )
-
-
-class ResultCache:
-    def __init__(self, project: Project, enabled: bool) -> None:
-        self.directory = project.state_dir / "cache"
-        self.enabled = enabled
-
-    def get(self, key: str) -> GateOutcome | None:
-        path = self.directory / f"{key}.json"
-        if not self.enabled or not path.is_file():
-            return None
-        try:
-            return GateOutcome.model_validate_json(path.read_text())
-        except ValidationError:
-            return None
-
-    def put(self, key: str, outcome: GateOutcome) -> None:
-        if self.enabled:
-            self.directory.mkdir(parents=True, exist_ok=True)
-            (self.directory / f"{key}.json").write_text(outcome.model_dump_json())
 
 
 def _normalize(outcome: GateOutcome | Iterable[Finding]) -> GateOutcome:
@@ -179,7 +165,7 @@ def _normalize(outcome: GateOutcome | Iterable[Finding]) -> GateOutcome:
 def apply_policy(
     findings: list[Finding], config: GateConfig, product: Product, today: date
 ) -> tuple[list[Finding], set[int]]:
-    """Severity overrides and waivers run after the cache, so policy changes need no re-run."""
+    """Severity overrides and waivers are applied to a gate's raw findings."""
     used: set[int] = set()
     output: list[Finding] = []
     for finding in findings:
@@ -217,6 +203,7 @@ def status_from(outcome: GateOutcome, findings: list[Finding]) -> Status:
 class PipelineRun:
     results: list[GateResult] = field(default_factory=list)
     load_findings: list[Finding] = field(default_factory=list)
+    warnings: list[Finding] = field(default_factory=list)
     profile: str = FULL_PROFILE
 
     def for_product(self, product: str) -> list[GateResult]:
@@ -262,23 +249,13 @@ def _context(
     )
 
 
-def _run_gate(
-    planned: PlannedGate, ctx: GateContext, cache: ResultCache
-) -> tuple[GateResult, GateOutcome]:
+def _run_gate(planned: PlannedGate, ctx: GateContext) -> tuple[GateResult, GateOutcome]:
     gate = planned.gate
     started = time.perf_counter()
     key = ""
     try:
         key = fingerprint(planned, ctx)
-        cacheable = gate.cacheable(ctx)
-        cached = cache.get(key) if cacheable else None
-        was_cached = cached is not None
-        if cached is not None:
-            outcome = cached
-        else:
-            outcome = _normalize(gate.run(ctx))
-            if cacheable:
-                cache.put(key, outcome)
+        outcome = _normalize(gate.run(_visible_to(gate, ctx)))
     except Exception as exc:  # a crashing plugin must never crash the factory or pass silently
         outcome = GateOutcome(
             status=Status.ERRORED,
@@ -291,7 +268,6 @@ def _run_gate(
                 )
             ],
         )
-        was_cached = False
     result = GateResult(
         gate_id=planned.config.gate_id,
         uses=planned.config.uses,
@@ -300,7 +276,6 @@ def _run_gate(
         status=Status.PASSED,
         metrics=outcome.metrics,
         fingerprint=key,
-        cached=was_cached,
         duration_ms=int((time.perf_counter() - started) * 1000),
         stage=planned.stage.name,
         next_action=outcome.next_action,
@@ -313,7 +288,6 @@ def run_pipeline(
     products: list[str] | None = None,
     profile: str = FULL_PROFILE,
     env: str | None = None,
-    use_cache: bool = True,
     only_gates: set[str] | None = None,
 ) -> PipelineRun:
     env_name = env or project.config.verify_environment
@@ -326,7 +300,6 @@ def run_pipeline(
         return run
 
     registry = project.registry
-    cache = ResultCache(project, use_cache)
     analysis = ProjectAnalysis(project)
     today = date.today()
     selected = products or project.topo_order
@@ -368,7 +341,7 @@ def run_pipeline(
                 )
             else:
                 ctx = _context(project, product, product_analysis, analysis, planned, env_name)
-                result, outcome = _run_gate(planned, ctx, cache)
+                result, outcome = _run_gate(planned, ctx)
                 findings, used = apply_policy(outcome.findings, config, product, today)
                 used_waivers |= used
                 result.findings = findings
@@ -383,7 +356,7 @@ def run_pipeline(
                     result.status = Status.PASSED
             statuses[config.gate_id] = result.status
             run.results.append(result)
-            registry.emit(PipelineEvent.GATE_FINISHED, result)
+            run.warnings.extend(registry.emit(PipelineEvent.GATE_FINISHED, result))
             if result.status in {Status.FAILED, Status.ERRORED} and (
                 not planned.stage.continue_on_failure
             ):
@@ -396,7 +369,7 @@ def run_pipeline(
                 audit_unused=profile == FULL_PROFILE and only_gates is None,
             )
         )
-    registry.emit(PipelineEvent.PIPELINE_FINISHED, run)
+    run.warnings.extend(registry.emit(PipelineEvent.PIPELINE_FINISHED, run_summary(run)))
     return run
 
 
@@ -442,12 +415,13 @@ def _waiver_result(
     ]
 
 
-def as_json(run: PipelineRun) -> str:
+def as_json(run: RunSummary) -> str:
     return json.dumps(
         {
             "exit_code": run.exit_code,
             "profile": run.profile,
             "load_findings": [f.model_dump(mode="json") for f in run.load_findings],
+            "warnings": [f.model_dump(mode="json") for f in run.warnings],
             "next_actions": run.next_actions,
             "results": [r.model_dump(mode="json") for r in run.results],
         },

@@ -11,8 +11,9 @@ from dpf.errors import ConfigError, PluginError
 from dpf.findings import Severity, Status
 from dpf.models import FactoryConfig, SourceCatalog
 from dpf.pipeline import plan_pipeline, run_pipeline
-from dpf.plugins.api import API_VERSION, Gate, GateContext
+from dpf.plugins import API_VERSION, Gate, GateContext
 from dpf.plugins.registry import Registry, _invoke, load_registry
+from dpf.sql.analysis import ProjectAnalysis
 
 
 class EchoGate(Gate):
@@ -75,7 +76,7 @@ def test_a_gate_without_an_id_is_rejected() -> None:
         def run(self, ctx: GateContext) -> list:
             return []
 
-    with pytest.raises(PluginError, match="class-level id"):
+    with pytest.raises(PluginError, match="class-level string id"):
         Registry().add_gate(Nameless)
 
 
@@ -122,7 +123,7 @@ def test_a_plugin_that_crashes_in_register_is_a_plugin_error() -> None:
 
 
 GOOD_PLUGIN = """
-from dpf.plugins.api import Gate
+from dpf.plugins import Gate
 DPF_API_VERSION = 1
 
 class Crash(Gate):
@@ -158,8 +159,9 @@ def test_a_plugin_file_with_the_wrong_api_version_fails_loading(root: Path) -> N
 
 def test_a_plugin_file_colliding_with_a_builtin_needs_override(root: Path) -> None:
     clash = (
-        "from dpf.gates.static import LintGate\nDPF_API_VERSION = 1\n"
-        "def register(registry, options):\n    registry.add_gate(LintGate)\n"
+        "from dpf.plugins import Gate\nDPF_API_VERSION = 1\n"
+        "class Mine(Gate):\n    id = 'sql.lint'\n    def run(self, ctx):\n        return []\n"
+        "def register(registry, options):\n    registry.add_gate(Mine)\n"
     )
     _install(root, "clash", clash)
     with pytest.raises(PluginError, match="already registered"):
@@ -168,8 +170,9 @@ def test_a_plugin_file_colliding_with_a_builtin_needs_override(root: Path) -> No
 
 def test_override_true_in_factory_yaml_allows_the_replacement(root: Path) -> None:
     clash = (
-        "from dpf.gates.static import LintGate\nDPF_API_VERSION = 1\n"
-        "def register(registry, options):\n    registry.add_gate(LintGate)\n"
+        "from dpf.plugins import Gate\nDPF_API_VERSION = 1\n"
+        "class Mine(Gate):\n    id = 'sql.lint'\n    def run(self, ctx):\n        return []\n"
+        "def register(registry, options):\n    registry.add_gate(Mine)\n"
     )
     _install(root, "clash", clash, override=True)
     assert load(root).registry.gates["sql.lint"].plugin == "plugins/clash.py"
@@ -216,19 +219,6 @@ def test_a_crashing_gate_becomes_errored_and_does_not_stop_the_run(root: Path) -
     assert result(run, "attrition_signals", "test.crash").status is Status.ERRORED
     assert result(run, "customer_intel", "sql.lint").status is Status.PASSED
     assert run.exit_code == 1
-
-
-def test_an_errored_gate_is_never_cached_as_a_pass(root: Path) -> None:
-    _install(root, "crashers", GOOD_PLUGIN)
-    yaml_edit(
-        root,
-        "factory.yaml",
-        lambda d: d["pipeline"]["stages"][1]["gates"].append({"uses": "test.crash"}),
-    )
-    project = load(root)
-    for _ in range(2):
-        run = run_pipeline(project, profile="fast", use_cache=True)
-        assert result(run, "customer_intel", "test.crash").status is Status.ERRORED
 
 
 # --- The command gate ----------------------------------------------------------------------------
@@ -329,15 +319,6 @@ def test_command_gate_rejects_invalid_findings_as_ext002(root: Path) -> None:
     assert findings_of(fast(root, only_gates={"cmd_invalid"}), "EXT002")
 
 
-def test_command_gate_does_not_cache_unless_declared_deterministic(root: Path) -> None:
-    _command(root, "cmd_cache", "pass\n", format="exit-code")
-    project = load(root)
-    run_pipeline(project, profile="fast", use_cache=True)
-    second = run_pipeline(project, profile="fast", use_cache=True)
-    assert not result(second, "customer_intel", "cmd_cache").cached
-    assert result(second, "customer_intel", "bank.owner_directory").cached
-
-
 # --- Gate config validation -----------------------------------------------------------
 
 
@@ -402,3 +383,193 @@ def test_a_profile_naming_an_unknown_stage_is_a_config_error(root: Path) -> None
     yaml_edit(root, "factory.yaml", lambda d: d["pipeline"]["profiles"]["fast"].append("ghost"))
     with pytest.raises(ConfigError, match="unknown stages"):
         plan_pipeline(load(root), "fast")
+
+
+# --- Loading ---------------------------------------------------------------------------------
+
+DATACLASS_PLUGIN = """
+from __future__ import annotations
+from dataclasses import dataclass
+from typing import ClassVar
+from pydantic import BaseModel
+from dpf.plugins import Gate
+DPF_API_VERSION = 1
+
+@dataclass
+class Point:
+    x: int
+    tag: ClassVar[str] = "p"
+
+class Model(BaseModel):
+    point_count: int = 0
+    names: list[str] = []
+
+class G(Gate):
+    id = "test.dc"
+    def run(self, ctx):
+        return []
+
+def register(registry, options):
+    assert Model(point_count=1).names == [] and Point(1).x == 1
+    registry.add_gate(G)
+"""
+
+
+def test_a_file_plugin_may_define_dataclasses_and_models_under_future_annotations(
+    root: Path,
+) -> None:
+    _install(root, "dc", DATACLASS_PLUGIN)
+    assert "test.dc" in load(root).registry.gates
+
+
+# --- Enforcement: a plugin touches only dpf.plugins ----------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "from dpf.project import Project",
+        "import dpf.project",
+        "from dpf import project",
+        "from dpf.plugins.api import Gate",
+        "import importlib; importlib.import_module('dpf.codegen')",
+        "__import__('dpf.sql.analysis')",
+    ],
+)
+def test_a_plugin_importing_factory_internals_is_rejected_with_file_and_line(
+    root: Path, line: str
+) -> None:
+    _install(root, "sneaky", f"DPF_API_VERSION = 1\n{line}\ndef register(r, o): pass\n")
+    with pytest.raises(PluginError, match=r"plugins/sneaky\.py:2.*only `dpf.plugins`"):
+        load(root)
+
+
+def test_a_plugin_importing_dpf_plugins_is_accepted(root: Path) -> None:
+    _install(
+        root,
+        "fine",
+        "from dpf.plugins import Gate\nDPF_API_VERSION = 1\ndef register(r, o): pass\n",
+    )
+    load(root)
+
+
+def test_the_registry_a_plugin_receives_only_exposes_add_methods() -> None:
+    seen: list[object] = []
+    module = types.ModuleType("probe")
+    module.DPF_API_VERSION = API_VERSION  # type: ignore[attr-defined]
+    module.register = lambda registry, options: seen.append(registry)  # type: ignore[attr-defined]
+    _invoke(module, "probe", Registry(), {})
+    public = {n for n in dir(seen[0]) if not n.startswith("_")}
+    assert public
+    assert all(n.startswith("add_") for n in public)
+
+
+def test_public_views_are_immutable(root: Path) -> None:
+    from dataclasses import FrozenInstanceError
+
+    from dpf.plugins.views import product_info
+
+    project = load(root)
+    info = product_info(project, ProjectAnalysis(project).of("customer_intel"))
+    with pytest.raises(FrozenInstanceError):
+        info.name = "x"  # type: ignore[misc]
+    with pytest.raises(TypeError):
+        info.outputs["x"] = None  # type: ignore[index]
+    assert isinstance(info.tags, tuple)
+    column = next(iter(info.outputs.values())).columns[0]
+    with pytest.raises(FrozenInstanceError):
+        column.type = "x"  # type: ignore[misc]
+
+
+def test_plugin_gates_get_the_public_context_without_internals(root: Path) -> None:
+    probe = """
+from dpf.plugins import Gate, Severity
+DPF_API_VERSION = 1
+class Probe(Gate):
+    id = "test.probe"
+    def run(self, ctx):
+        if hasattr(ctx, "project") or hasattr(ctx, "analysis"):
+            return [ctx.finding("PRB001", "internals leaked")]
+        return [ctx.finding("PRB002", ctx.product.name + " " + ctx.product.version,
+                            Severity.INFO)]
+def register(registry, options):
+    registry.add_gate(Probe)
+"""
+    _install(root, "probe", probe)
+    yaml_edit(
+        root,
+        "factory.yaml",
+        lambda d: d["pipeline"]["stages"][1]["gates"].append({"uses": "test.probe"}),
+    )
+    run = fast(root)
+    assert not findings_of(run, "PRB001")
+    assert findings_of(run, "PRB002")
+
+
+# --- Registration is checked ---------------------------------------------------------------------
+
+
+def test_add_gate_rejects_a_non_gate_and_an_abstract_gate() -> None:
+    registry = Registry()
+    registry.current_plugin = "p"
+    with pytest.raises(PluginError, match=r"'p'.*subclass of Gate"):
+        registry.add_gate(dict)  # type: ignore[arg-type]
+
+    class NoRun(Gate):
+        id = "norun"
+
+    with pytest.raises(PluginError, match=r"'p'.*does not implement run"):
+        registry.add_gate(NoRun)
+
+
+def test_registering_a_non_callable_is_rejected_naming_the_plugin() -> None:
+    registry = Registry()
+    registry.current_plugin = "p"
+    with pytest.raises(PluginError, match=r"'p'.*must be callable"):
+        registry.add_reporter("r", "not a function")  # type: ignore[arg-type]
+    with pytest.raises(PluginError, match=r"'p'.*must be callable"):
+        registry.add_lint_rule("l", None)  # type: ignore[arg-type]
+
+
+def test_a_rule_doc_cannot_silently_replace_another_without_override() -> None:
+    from dpf.plugins import RuleDoc
+
+    registry = Registry()
+    registry.add_rule_doc(RuleDoc("X001", "first"))
+    registry.current_plugin = "second"
+    with pytest.raises(PluginError, match=r"'second'.*'builtin'"):
+        registry.add_rule_doc(RuleDoc("X001", "second"))
+    with pytest.raises(PluginError, match="already documented"):
+        registry.add_lint_rule("new.rule", lambda ctx: [], RuleDoc("X001", "third"))
+    registry.allow_override = True
+    registry.add_rule_doc(RuleDoc("X001", "replaced"))
+    assert registry.rule_docs["X001"].summary == "replaced"
+
+
+# --- Hooks are isolated --------------------------------------------------------------------------
+
+
+def test_a_raising_hook_warns_and_changes_neither_results_nor_exit_code(root: Path) -> None:
+    hooks = """
+from dpf.plugins import PipelineEvent
+DPF_API_VERSION = 1
+def boom(result):
+    result.findings.clear()
+    result.status = None
+    raise RuntimeError("hook exploded")
+def register(registry, options):
+    registry.add_hook(PipelineEvent.GATE_FINISHED, boom)
+    registry.add_hook(PipelineEvent.PIPELINE_FINISHED, boom)
+"""
+    _install(root, "hooks", hooks)
+    run = fast(root)
+    assert run.exit_code == 0
+    assert all(r.status is Status.PASSED for r in run.results)
+    assert {w.rule for w in run.warnings} == {"HOOK001"}
+    message = run.warnings[0].message
+    assert "hook exploded" in message
+    assert "plugins/hooks.py" in message
+    from dpf.plugins.views import run_summary
+    from dpf.reporters import text_report
+
+    assert "HOOK001" in text_report(run_summary(run))

@@ -6,7 +6,8 @@ import json
 from xml.etree import ElementTree as ET
 
 from dpf.findings import Finding, GateResult, Severity, Status
-from dpf.pipeline import FULL_PROFILE, PipelineRun, as_json
+from dpf.pipeline import FULL_PROFILE, as_json
+from dpf.plugins.views import RunSummary
 
 _ICONS = {
     Status.PASSED: "ok",
@@ -26,9 +27,7 @@ def _location(finding: Finding) -> str:
 
 def _gate_line(result: GateResult) -> str:
     extras = []
-    if result.cached:
-        extras.append("cached")
-    elif result.duration_ms:
+    if result.duration_ms:
         extras.append(f"{result.duration_ms}ms")
     if "score" in result.metrics:
         extras.append(f"score {result.metrics['score']:.0%}")
@@ -38,12 +37,14 @@ def _gate_line(result: GateResult) -> str:
     return f"  [{_ICONS[result.status]:>4}] {result.gate_id}{suffix}"
 
 
-def text_report(run: PipelineRun) -> str:
+def text_report(run: RunSummary) -> str:
     lines: list[str] = []
     for finding in run.load_findings:
         lines.append(f"{_location(finding)}{finding.rule} {finding.message}")
         if finding.hint:
             lines.append(f"    fix: {finding.hint}")
+    for finding in run.warnings:
+        lines.append(f"warning: {finding.rule} {finding.message}")
     products = list(dict.fromkeys(r.product for r in run.results))
     for product in products:
         lines.append(f"{product}")
@@ -72,17 +73,17 @@ def text_report(run: PipelineRun) -> str:
     return "\n".join(lines)
 
 
-def json_report(run: PipelineRun) -> str:
+def json_report(run: RunSummary) -> str:
     return as_json(run)
 
 
-def _all_findings(run: PipelineRun) -> list[tuple[str, Finding]]:
+def _all_findings(run: RunSummary) -> list[tuple[str, Finding]]:
     pairs = [("factory", f) for f in run.load_findings]
     pairs.extend((r.product, f) for r in run.results for f in r.findings)
     return pairs
 
 
-def sarif_report(run: PipelineRun) -> str:
+def sarif_report(run: RunSummary) -> str:
     """SARIF 2.1.0, as understood by GitHub code scanning and many other platforms."""
     levels = {Severity.ERROR: "error", Severity.WARNING: "warning", Severity.INFO: "note"}
     results = []
@@ -110,7 +111,7 @@ def sarif_report(run: PipelineRun) -> str:
     )
 
 
-def junit_report(run: PipelineRun) -> str:
+def junit_report(run: RunSummary) -> str:
     suites = ET.Element("testsuites")
     for product in dict.fromkeys(r.product for r in run.results):
         results = run.for_product(product)
@@ -135,7 +136,7 @@ def junit_report(run: PipelineRun) -> str:
     return ET.tostring(suites, encoding="unicode")
 
 
-def github_report(run: PipelineRun) -> str:
+def github_report(run: RunSummary) -> str:
     """GitHub Actions workflow commands, which annotate the changed lines in a pull request."""
     commands = {Severity.ERROR: "error", Severity.WARNING: "warning", Severity.INFO: "notice"}
     lines = []

@@ -97,7 +97,7 @@ products/<product>/
   waivers.yaml                  optional: accepted findings, each with owner, reason, expiry
   reviews/<rubric>.verdict.json agent verdicts (written by the reviewing agent)
 releases/<product>/<version>/   immutable releases (created by `dpf release`)
-.dpf/                           cache, evidence, review packets (gitignored)
+.dpf/                           evidence, review packets (gitignored)
 target/<env>/<product>/         generated bundles (gitignored)
 ```
 
@@ -154,8 +154,8 @@ rows), then 04. The factory does not run any of them and does not enforce that o
 | --- | --- |
 | `dpf init [DIR] --name NAME` | Create `factory.yaml`, `products/`, `catalogs/`, `.gitignore`. |
 | `dpf new product NAME` | Scaffold `product.yaml`, `contract.yaml`, `docs/README.md`, `models/`. |
-| `dpf check [PRODUCTS] [-f FORMAT] [-o FILE] [--env E] [--no-cache] [-g GATE]` | Fast inner loop: the `fast` profile, no reviews. |
-| `dpf verify [PRODUCTS] [-f FORMAT] [-o FILE] [--env E] [--no-cache]` | Full pipeline including reviews. Records evidence in `.dpf/evidence/`. |
+| `dpf check [PRODUCTS] [-f FORMAT] [-o FILE] [--env E] [-g GATE]` | Fast inner loop: the `fast` profile, no reviews. |
+| `dpf verify [PRODUCTS] [-f FORMAT] [-o FILE] [--env E]` | Full pipeline including reviews. Records evidence in `.dpf/evidence/`. |
 | `dpf run PRODUCT [--env E] [--engine duckdb] [--json]` | Optional local test runtime: run the bundle on DuckDB with `fixtures/`; publish only if no ERROR check returns rows. See [docs/RUNTIME.md](docs/RUNTIME.md). |
 | `dpf compile [PRODUCTS] [--env E] [--check] [--json]` | Write bundles. `--check` verifies existing bundles instead. |
 | `dpf contract sync PRODUCT [--output MODEL]... [--write]` | Generate `contract.yaml` from the SQL. |

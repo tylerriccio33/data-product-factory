@@ -60,7 +60,6 @@ pipeline:
           with:
             run: [python3, tools/check_owner.py]
             format: dpf
-            deterministic: true
             inputs: [tools/check_owner.py]
     - name: runtime
       gates:

@@ -21,60 +21,10 @@ from dpf.findings import Finding, Severity, Status
 from dpf.pipeline import run_pipeline
 
 
-def test_second_run_replays_deterministic_gates_from_the_cache(root: Path) -> None:
-    project = load(root)
-    first = run_pipeline(project, profile="fast")
-    second = run_pipeline(project, profile="fast")
-    assert not any(r.cached for r in first.results)
-    consumers = [r for r in first.results if r.gate_id == "contract.consumers"]
-    assert len(consumers) == 2, "a project-scoped gate must run once per product, not be shared"
-    cacheable = [r for r in second.results if r.gate_id != "contract.immutable"]
-    assert cacheable
-    assert all(r.cached for r in cacheable)
-    assert [r.status for r in first.results] == [r.status for r in second.results]
-    assert first.exit_code == second.exit_code == 0
-
-
-def test_cache_can_be_disabled(root: Path) -> None:
-    project = load(root)
-    run_pipeline(project, profile="fast")
-    assert not any(r.cached for r in run_pipeline(project, profile="fast", use_cache=False).results)
-
-
-def test_editing_a_product_misses_the_cache_for_that_product_only(root: Path) -> None:
-    run_pipeline(load(root), profile="fast")
-    sub(root, f"{AS}/docs/README.md", "## Purpose", "## Purpose\n")
+def test_a_project_scoped_gate_runs_once_per_product(root: Path) -> None:
     run = run_pipeline(load(root), profile="fast")
-    lint = result(run, "attrition_signals", "sql.lint")
-    assert not lint.cached
-    assert result(run, "customer_intel", "sql.lint").cached
-
-
-def test_editing_an_upstream_product_invalidates_downstream_closure_gates(root: Path) -> None:
-    run_pipeline(load(root), profile="fast")
-    sub(root, f"{CI}/docs/README.md", "## Purpose", "## Purpose\n")
-    run = run_pipeline(load(root), profile="fast")
-    assert not result(run, "customer_intel", "sql.lint").cached
-    assert not result(run, "attrition_signals", "sql.lint").cached
-
-
-def test_editing_a_source_catalog_invalidates_the_cache(root: Path) -> None:
-    run_pipeline(load(root), profile="fast")
-    sub(root, "catalogs/core.yaml", "freshness_sla: 24h", "freshness_sla: 23h", count=2)
-    run = run_pipeline(load(root), profile="fast")
-    assert not result(run, "customer_intel", "sql.lint").cached
-
-
-def test_changing_gate_config_invalidates_only_that_gate(root: Path) -> None:
-    run_pipeline(load(root), profile="fast")
-    yaml_edit(
-        root,
-        "factory.yaml",
-        lambda d: d["pipeline"]["stages"][0]["gates"][6]["with"].update(min_use_cases=1),
-    )
-    run = run_pipeline(load(root), profile="fast")
-    assert not result(run, "customer_intel", "docs.coverage").cached
-    assert result(run, "customer_intel", "sql.lint").cached
+    assert len([r for r in run.results if r.gate_id == "contract.consumers"]) == 2
+    assert run.exit_code == 0
 
 
 def test_a_failed_need_blocks_dependents_but_not_independent_gates(root: Path) -> None:
@@ -210,7 +160,7 @@ def test_unused_waivers_are_audited_only_in_the_full_profile(root: Path) -> None
         "  owner: someone@examplebank.test\n  expires: 2030-01-01\n",
     )
     assert not findings_of(fast(root), "WAIVER002")
-    full = run_pipeline(load(root), profile="full", use_cache=False)
+    full = run_pipeline(load(root), profile="full")
     unused = findings_of(full, "WAIVER002")
     assert [f.severity for f in unused] == [Severity.WARNING]
 
@@ -276,7 +226,7 @@ def test_severity_changes_apply_without_rerunning_the_gate(root: Path) -> None:
 
 
 def test_exit_code_is_three_when_only_reviews_are_pending(root: Path) -> None:
-    run = run_pipeline(load(root), profile="full", use_cache=False)
+    run = run_pipeline(load(root), profile="full")
     assert run.exit_code == 3
     assert all(r.status in {Status.PASSED, Status.PENDING, Status.BLOCKED} for r in run.results)
     assert not [f for f in all_findings(run) if f.severity is Severity.ERROR and not f.waived_by]
@@ -286,7 +236,7 @@ def test_a_failure_outranks_pending_reviews(root: Path) -> None:
     add_model(
         root, CI, "eqnull", "SELECT customer_id FROM source.core.customers WHERE closed_at = NULL"
     )
-    assert run_pipeline(load(root), profile="full", use_cache=False).exit_code == 1
+    assert run_pipeline(load(root), profile="full").exit_code == 1
 
 
 def test_blocked_without_a_cause_is_still_not_success(root: Path) -> None:

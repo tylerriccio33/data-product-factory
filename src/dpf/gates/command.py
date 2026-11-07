@@ -25,7 +25,6 @@ class CommandConfig(BaseModel):
     # dpf: JSON with a findings list. sarif: any SARIF 2.1 tool. exit-code: non-zero fails.
     format: Literal["dpf", "sarif", "exit-code"] = "dpf"
     # Declare true to opt into caching and to have evidence treat results as reproducible.
-    deterministic: bool = False
     # Project files this tool's answer depends on, normally including the tool itself.
     inputs: list[str] = Field(default_factory=list)
     timeout_seconds: int = 120
@@ -57,9 +56,6 @@ class CommandGate(Gate):
     summary = "Run any external tool as a gate, reading dpf JSON, SARIF, or an exit code"
     kind = GateKind.EXTERNAL
     Config = CommandConfig
-
-    def cacheable(self, ctx: GateContext) -> bool:
-        return ctx.config.deterministic
 
     def extra_inputs(self, ctx: GateContext) -> object:
         return digest(

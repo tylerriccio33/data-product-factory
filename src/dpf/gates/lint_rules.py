@@ -443,6 +443,12 @@ RULE_DOCS = [
         "This says nothing about the product, but it can't pass until the gate can run.",
         "Read the exception in the finding, then fix the gate or its inputs.",
     ),
+    RuleDoc(
+        "HOOK001",
+        "A plugin hook raised an exception",
+        "Hooks only observe, so the run is unaffected. The problem is reported as a warning.",
+        "Fix or remove the hook in the named plugin.",
+    ),
     RuleDoc("GATE001", "A gate was held back because something it depends on did not pass"),
     RuleDoc("LOAD001", "A required product file is missing", fix="See `dpf new product`."),
     RuleDoc("LOAD002", "A YAML file does not match its schema", fix="Fix the named field."),
@@ -475,7 +481,7 @@ RULE_DOCS = [
         "SQL008",
         "A model uses a volatile function",
         "Now(), random() and friends make output differ between runs of identical inputs, so "
-        "nothing about the product can be proven or cached.",
+        "nothing about the product can be proven.",
         "Use dpf_as_of() for time. Codegen renders it as this environment's clock.",
     ),
     RuleDoc("SQL009", "A published model uses SELECT *"),

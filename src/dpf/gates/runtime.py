@@ -25,10 +25,6 @@ class DuckDbRuntimeGate(Gate):
     summary = "Run setup, build, and every check on DuckDB with fixtures; publish only if clean"
     Config = RuntimeConfig
 
-    def cacheable(self, ctx: GateContext) -> bool:
-        # With as_of: now the result depends on the wall clock.
-        return ctx.project.config.environments[ctx.env].as_of != "now"
-
     def extra_inputs(self, ctx: GateContext) -> object:
         return {
             "fixtures": fixtures_hash(ctx.project, ctx.project.closure_sources(ctx.product.name)),
