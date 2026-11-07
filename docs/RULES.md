@@ -35,6 +35,8 @@ in `factory.yaml`; see [PLUGINS.md](PLUGINS.md).
 
 | Rule | Emitted by | Summary | Fix |
 | --- | --- | --- | --- |
+| GATE000 | any gate | A gate crashed | Read the exception in the finding, then fix the gate or its inputs. |
+| GATE001 | pipeline | A gate was held back because something it depends on did not pass | |
 | LOAD001 | project load (every command) | A required product file is missing | See `dpf new product`. |
 | LOAD002 | project load (every command) | A YAML file does not match its schema | Fix the named field. |
 | LOAD003 | project load (every command) | A YAML file does not parse |  |

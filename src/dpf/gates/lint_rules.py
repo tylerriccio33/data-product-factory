@@ -514,7 +514,8 @@ RULE_DOCS = [
     RuleDoc(
         "GRAIN001",
         "The contract's grain could not be proven from the SQL",
-        "The prover follows GROUP BY, DISTINCT, a row_number() subquery filtered to rn = 1, and to-one joins on a "
+        "The prover follows GROUP BY, DISTINCT, a row_number() subquery filtered to rn = 1, and "
+        "to-one joins on a "
         "known key. A join on anything else may fan out rows.",
         "Aggregate before joining, or add a primary_key to the source catalog.",
     ),
