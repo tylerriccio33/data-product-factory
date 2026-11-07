@@ -471,7 +471,7 @@ def verify_bundle(directory: Path) -> list[str]:
     """Problems with a bundle on disk: missing files, or edits since it was generated."""
     manifest_path = directory / MANIFEST
     if not manifest_path.is_file():
-        return [f"{manifest_path} does not exist; run `dpf compile`"]
+        return [f"{manifest_path} does not exist; run `dpf sync`"]
     manifest = json.loads(manifest_path.read_text())
     problems = []
     for path, expected in manifest["files"].items():
@@ -481,3 +481,19 @@ def verify_bundle(directory: Path) -> list[str]:
         elif hash_bytes(target.read_bytes()) != expected:
             problems.append(f"{path} was modified after generation")
     return problems
+
+
+def bundle_problems(project: Project, analysis: ProjectAnalysis, name: str, env: str) -> list[str]:
+    """Why the bundle on disk is not what `dpf sync` would write now. Empty means up to date."""
+    files = render_bundle(project, analysis, compile_product(project, analysis, name, env))
+    directory = bundle_dir(project, env, name)
+    if not directory.is_dir():
+        return [f"{directory} does not exist"]
+    return [
+        *verify_bundle(directory),
+        *(
+            f"{path} is stale, run `dpf sync`"
+            for path, content in files.items()
+            if (directory / path).is_file() and (directory / path).read_text() != content
+        ),
+    ]

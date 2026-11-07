@@ -192,14 +192,6 @@ def test_a_plugin_entry_needs_a_path_or_module(root: Path) -> None:
         load_registry(config, root)
 
 
-def test_plugin_identity_changes_when_its_options_change(root: Path) -> None:
-    before = load(root).registry.identity
-    yaml_edit(
-        root, "factory.yaml", lambda d: d["plugins"][0]["options"].update(money_suffixes=["_x"])
-    )
-    assert load(root).registry.identity != before
-
-
 def test_a_crashing_gate_becomes_errored_and_does_not_stop_the_run(root: Path) -> None:
     _install(root, "crashers", GOOD_PLUGIN)
     yaml_edit(
@@ -329,14 +321,14 @@ def test_invalid_with_config_is_a_config_error(root: Path) -> None:
         lambda d: d["pipeline"]["stages"][0]["gates"][3]["with"].update(bogus_option=1),
     )
     with pytest.raises(ConfigError, match="invalid `with` config"):
-        plan_pipeline(load(root), "fast")
+        plan_pipeline(load(root))
 
 
 def test_invalid_command_format_is_a_config_error(root: Path) -> None:
     entry = {"uses": "command", "id": "c", "with": {"run": ["true"], "format": "xml"}}
     yaml_edit(root, "factory.yaml", lambda d: d["pipeline"]["stages"][1]["gates"].append(entry))
     with pytest.raises(ConfigError, match="invalid `with` config"):
-        run_pipeline(load(root), profile="fast")
+        run_pipeline(load(root))
 
 
 def test_missing_required_config_is_a_config_error(root: Path) -> None:
@@ -346,7 +338,7 @@ def test_missing_required_config_is_a_config_error(root: Path) -> None:
         lambda d: d["pipeline"]["stages"][1]["gates"].append({"uses": "command", "id": "c"}),
     )
     with pytest.raises(ConfigError, match="invalid `with` config"):
-        plan_pipeline(load(root), "fast")
+        plan_pipeline(load(root))
 
 
 def test_duplicate_gate_ids_and_forward_needs_are_config_errors(root: Path) -> None:
@@ -356,7 +348,7 @@ def test_duplicate_gate_ids_and_forward_needs_are_config_errors(root: Path) -> N
         lambda d: d["pipeline"]["stages"][0]["gates"].append({"uses": "sla.budget"}),
     )
     with pytest.raises(ConfigError, match="Duplicate gate id"):
-        plan_pipeline(load(root), "fast")
+        plan_pipeline(load(root))
 
 
 def test_needing_a_later_gate_is_a_config_error(root: Path) -> None:
@@ -366,7 +358,7 @@ def test_needing_a_later_gate_is_a_config_error(root: Path) -> None:
         lambda d: d["pipeline"]["stages"][0]["gates"][0].update(needs=["contract.schema"]),
     )
     with pytest.raises(ConfigError, match="must be an earlier gate"):
-        plan_pipeline(load(root), "fast")
+        plan_pipeline(load(root))
 
 
 def test_unknown_gate_is_a_plugin_error(root: Path) -> None:
@@ -376,13 +368,14 @@ def test_unknown_gate_is_a_plugin_error(root: Path) -> None:
         lambda d: d["pipeline"]["stages"][0]["gates"].append({"uses": "no.such.gate"}),
     )
     with pytest.raises(PluginError, match="Unknown gate"):
-        plan_pipeline(load(root), "fast")
+        plan_pipeline(load(root))
 
 
-def test_a_profile_naming_an_unknown_stage_is_a_config_error(root: Path) -> None:
-    yaml_edit(root, "factory.yaml", lambda d: d["pipeline"]["profiles"]["fast"].append("ghost"))
-    with pytest.raises(ConfigError, match="unknown stages"):
-        plan_pipeline(load(root), "fast")
+def test_given_a_removed_profiles_key_when_loading_then_it_is_accepted_and_ignored(
+    root: Path,
+) -> None:
+    yaml_edit(root, "factory.yaml", lambda d: d["pipeline"].__setitem__("profiles", {"x": ["y"]}))
+    assert plan_pipeline(load(root))
 
 
 # --- Loading ---------------------------------------------------------------------------------

@@ -1,11 +1,10 @@
 # Rules and gates
 
-Every finding carries a rule ID. `dpf explain RULE` prints the summary and fix for any rule that has
-documentation (plugins add their own). This page lists the built-in rules, taken from `RULE_DOCS`
-in `src/dpf/gates/lint_rules.py`, and the built-in gates from `dpf plugins list`.
+Every finding carries a rule ID, with a summary and fix (plugins add their own). `dpf done --explain RULE` prints any rule's entry, plugin rules included. This page lists
+the built-in rules, taken from `RULE_DOCS` in `src/dpf/gates/lint_rules.py`, and the built-in gates.
 
 The "Emitted by" column is derived from the rule prefix and the gate sources. Severity can change
-per pipeline gate (`severity: {RULE: warning}`), and a waiver can silence a rule on one product.
+per pipeline gate (`severity: {RULE: warning}`).
 
 ## Gates
 
@@ -13,24 +12,21 @@ per pipeline gate (`severity: {RULE: warning}`), and a waiver can silence a rule
 | --- | --- | --- |
 | codegen.verify | deterministic | The bundle is reproducible, valid Trino, stays in its footprint, and is complete |
 | command | external | Run any external tool as a gate, reading dpf JSON, SARIF, or an exit code |
-| contract.consumers | deterministic | Downstream products still resolve against this contract, and pin its major version |
-| contract.immutable | deterministic | A version that was already released cannot change |
+| contract.consumers | deterministic | Downstream products still resolve against this contract |
 | contract.schema | deterministic | Each model statically produces exactly the contracted columns and provable types |
-| contract.semver | deterministic | The version bump is at least as large as the contract diff requires |
 | docs.coverage | deterministic | Every output and column is documented, and the README is complete and not stale |
 | docs.examples | deterministic | Every SQL example in the README resolves against the contracts, so docs can't rot |
 | grain.proof | deterministic | Statically prove each output's grain from GROUP BYs, keys, and to-one joins |
 | lineage.policy | deterministic | Column-level lineage proves sensitive data is classified, or never published |
-| review.agent | agentic | Verify a coding agent's verdict: bound to these inputs, complete, and cited |
+| review.agent | agentic | Stub: agent reviews are not implemented, so nothing is reviewed |
 | runtime.duckdb | deterministic | Run setup, build, and every check on DuckDB with fixtures; publish only if clean |
 | sla.budget | deterministic | The promised freshness is achievable given input SLAs and the build schedule |
 | sql.fluff | deterministic | sqlfluff style and format lint of the product's authored model files (Trino) |
 | sql.lint | deterministic | Parse every model, then run all registered SQL lint rules |
 
-`kind` is one of `deterministic`, `agentic`, `external`. Gates added by plugins appear in `dpf plugins list` with the plugin that provided them.
-The default pipeline is `static` (everything except `review.agent` and `command`) followed by
-`review` (`review.semantic`, then `review.adversarial`). A project can replace it under `pipeline:`
-in `factory.yaml`; see [PLUGINS.md](PLUGINS.md).
+`kind` is one of `deterministic`, `agentic`, `external`. `dpf lint` skips `review.agent` and `runtime.duckdb`. `dpf done` runs the rest and groups the results; see [PLUGINS.md](PLUGINS.md). The default pipeline is a single `static` stage (everything except `review.agent`, `command`, and
+`runtime.duckdb`). A project can replace it under `pipeline:` in `factory.yaml`; see
+[PLUGINS.md](PLUGINS.md).
 
 ## Rules
 
@@ -38,7 +34,7 @@ in `factory.yaml`; see [PLUGINS.md](PLUGINS.md).
 | --- | --- | --- | --- |
 | GATE000 | any gate | A gate crashed | Read the exception in the finding, then fix the gate or its inputs. |
 | GATE001 | pipeline | A gate was held back because something it depends on did not pass | |
-| LOAD001 | project load (every command) | A required product file is missing | See `dpf new product`. |
+| LOAD001 | project load (every command) | A required product file is missing | See `dpf init`. |
 | LOAD002 | project load (every command) | A YAML file does not match its schema | Fix the named field. |
 | LOAD003 | project load (every command) | A YAML file does not parse |  |
 | LOAD004 | project load (every command) | product.yaml's name differs from its directory |  |
@@ -53,7 +49,7 @@ in `factory.yaml`; see [PLUGINS.md](PLUGINS.md).
 | SQL008 | sql.lint | A model uses a volatile function | Use dpf_as_of() for time. Codegen renders it as this environment's clock. |
 | SQL009 | sql.lint | A published model uses SELECT * |  |
 | SQL010 | sql.lint | A column does not resolve against the catalog or upstream contract |  |
-| SQL011 | sql.lint | A model is valid but too complex for static analysis |  |
+| SQL011 | sql.lint | A model could not be statically analyzed (an error: it is never a pass) | Simplify the query, or split it into smaller models. |
 | SQL012 | sql.lint | A query depends on arbitrary row order |  |
 | SQL013 | sql.lint | Unmodeled data is used without an explicit typed staging layer | Read it in a stg_ model where every column is CAST or TRY_CAST. |
 | SQL014 | sql.lint | A CTE shadows a sibling model |  |
@@ -64,17 +60,17 @@ in `factory.yaml`; see [PLUGINS.md](PLUGINS.md).
 | CG004 | codegen.verify | A contract guarantee has no generated check |  |
 | CG005 | codegen.verify | A contract's physical layout refers to an unknown column |  |
 | CONTRACT001 | contract.schema | A contract output has no model, or the contract declares none |  |
-| CONTRACT002 | contract.schema | Model columns differ from the contract | `dpf contract sync`. |
+| CONTRACT002 | contract.schema | Model columns differ from the contract | `dpf sync`. |
 | CONTRACT003 | contract.schema | A model column's type differs from the contract |  |
 | CONTRACT004 | contract.schema | A published column's type cannot be proven statically | Wrap the expression in CAST(... AS <type>). |
 | CONTRACT005 | contract.schema | A grain column is missing from the contract or nullable |  |
 | CONTRACT006 | contract.schema | A non-nullable column comes unprotected from the outer side of a join | Wrap it in COALESCE, or mark it nullable. |
 | CONTRACT007 | contract.schema | A custom check does not bind against the outputs |  |
 | GRAIN001 | grain.proof | The contract's grain could not be proven from the SQL | Aggregate before joining, or add a primary_key to the source catalog. |
-| LINEAGE001 | lineage.policy | A tagged source column reaches an output classified less sensitive than its tag | Set the classification to the tag, stop selecting the column, or waive with a reason. |
+| LINEAGE001 | lineage.policy | A tagged source column reaches an output classified less sensitive than its tag | Set the classification to the tag, or stop selecting the column. |
 | LINEAGE002 | lineage.policy | A column with a forbidden tag reaches an output |  |
 | LINEAGE003 | lineage.policy | A product weakens a pii or restricted classification from its upstream product |  |
-| LINEAGE004 | lineage.policy | A tagged source column only shapes rows (WHERE, JOIN, GROUP BY, HAVING): a warning | Confirm nothing can be inferred, or classify the output; a waiver records the decision. |
+| LINEAGE004 | lineage.policy | A tagged source column only shapes rows (WHERE, JOIN, GROUP BY, HAVING): a warning | Confirm nothing can be inferred, or classify the output. |
 | MON001 | codegen.verify | A contract SLA or source freshness promise has no generated monitor | Add `monitors` to `artifacts` in factory.yaml. |
 | SLA001 | sla.budget | The freshness SLA is shorter than the build schedule |  |
 | SLA002 | sla.budget | The freshness SLA cannot be met given its inputs |  |
@@ -84,19 +80,10 @@ in `factory.yaml`; see [PLUGINS.md](PLUGINS.md).
 | DOC003 | docs.coverage | A column or output is undocumented |  |
 | DOC004 | docs.coverage | The README mentions a column that doesn't exist |  |
 | DOC005 | docs.coverage | Too few use cases are declared for this to be a data product |  |
+| DOC006 | docs.coverage | A `TODO(dpf)` scaffold placeholder is left in product.yaml, contract.yaml, the README, or an example catalog the product consumes | Replace it with real content; for the example catalog, write the real one. |
 | DOC010 | docs.examples | A SQL example in the README doesn't work |  |
-| SEMVER001 | contract.semver | The version bump is too small for the contract changes |  |
-| SEMVER002 | contract.semver | The version moved backward relative to the latest release |  |
-| SEMVER003 | contract.immutable | A released version's content was changed in place |  |
-| CONSUMER001 | contract.consumers | A consumer pins a different major version |  |
 | CONSUMER002 | contract.consumers | A consumer reads a column this contract no longer offers |  |
-| REVIEW001 | review.agent | No verdict exists for this review step |  |
-| REVIEW002 | review.agent | The verdict is stale: the reviewed inputs have changed | Generate a new packet with `dpf review packet` and review again. |
-| REVIEW003 | review.agent | The verdict skips rubric criteria or contradicts itself |  |
-| REVIEW004 | review.agent | A citation refers to a file not in the packet |  |
-| REVIEW005 | review.agent | A citation's quote isn't at the cited location |  |
-| REVIEW008 | review.agent | Review steps required to be independent shared a session |  |
-| REVIEW009 | review.agent | The reviewer requested changes |  |
+| REVIEW001 | review.agent | Agent reviews are not implemented: this step reported nothing |  |
 | SEM001 | sql.lint | A WHERE clause cancels a LEFT JOIN | Move the predicate into the ON clause, or use INNER JOIN if that's what is meant. |
 | SEM002 | sql.lint | NOT IN over a subquery that may contain NULL | Use NOT EXISTS, or filter the subquery with IS NOT NULL. |
 | SEM003 | sql.lint | A join compares columns of different types | CAST both sides to the same type. |
@@ -107,7 +94,7 @@ in `factory.yaml`; see [PLUGINS.md](PLUGINS.md).
 | TRINO003 | sql.lint | A selected column is neither grouped nor aggregated | Add it to GROUP BY, or aggregate it. |
 | FLUFF.PRS | sql.fluff | sqlfluff cannot parse a model | Fix the syntax at the reported line and column. |
 | FLUFF.TMP | sql.fluff | sqlfluff could not template a model | Fix the reported text. |
-| FLUFF.<code> | sql.fluff | A sqlfluff style rule, e.g. FLUFF.LT01 (layout), CP01 (capitalisation) | `dpf fmt` autofixes most. |
+| FLUFF.<code> | sql.fluff | A sqlfluff style rule, e.g. FLUFF.LT01 (layout), CP01 (capitalisation) | `dpf lint --fix` autofixes most. |
 | EXT001 | command | An external gate reported a problem |  |
 | EXT002 | command | An external gate failed to run or produced unreadable output |  |
 | RUNTIME001 | runtime.duckdb | The DuckDB runtime is not installed | `uv sync --extra runtime`, or remove the gate from the pipeline. |
@@ -117,8 +104,6 @@ in `factory.yaml`; see [PLUGINS.md](PLUGINS.md).
 | RUNTIME005 | runtime.duckdb | A fixture is invalid or could not be loaded | Match the catalog's columns, types, and NOT NULLs. |
 | RUNTIME006 | runtime.duckdb | A check could not be transpiled or run, so it counts as failed | Fix the check SQL. |
 | RUNTIME007 | runtime.duckdb | A product was not run because an upstream product did not publish | Fix the upstream product first. |
-| WAIVER001 | pipeline (waiver audit) | A waiver has expired |  |
-| WAIVER002 | pipeline (waiver audit) | A waiver no longer matches any finding |  |
 
 ## Sensitivity propagation (lineage.policy)
 
@@ -131,14 +116,13 @@ restricted). Tags listed in the gate's `forbidden_tags` may not reach any output
 - **Direct** influence is a tagged column anywhere in the output's projection expression. A CASE
   condition counts as direct on purpose: a bucket or boolean of a tagged value still discloses
   something about it (`age_band` from `date_of_birth`). Violations are errors (`LINEAGE001`).
-  A downgrade is accepted only by a waiver with an owner and reason; waivers do not carry across
-  products, so a consumer that republishes a waived column needs its own.
+  There is no way to accept a downgrade: classify the column to match.
 - **Indirect** influence is a tagged column that only decides which rows exist or how they group
   (WHERE, JOIN ON, GROUP BY, HAVING, QUALIFY, ORDER BY). It is a warning (`LINEAGE004`), applied to
   every column of the affected model, because the value never leaves the source.
 
-`dpf lineage PRODUCT --pii` prints the same analysis, and `pii_lineage.json` in each bundle lists
-every sensitive output column with its source columns, tag, path, influence, and waiver.
+`pii_lineage.json` in each bundle lists
+every sensitive output column with its source columns, tag, path, and influence.
 
 Known blind spots, which no test claims to cover: conditional leakage through an indirect path
 that is effectively an oracle (for example one output row per person selected with a WHERE on a
@@ -160,7 +144,7 @@ contract or a consumed source promises freshness that no generated monitor cover
 
 `sql.fluff` runs sqlfluff in-process on `products/<p>/models/*.sql`, the authored files only, never
 generated bundles. Dialect is fixed to `trino` and the templater to `raw`. Findings have the rule
-id `FLUFF.<sqlfluff code>`, with file, line and column. Waive, or change severity, by that full id
+id `FLUFF.<sqlfluff code>`, with file, line and column. Change severity by that full id
 (`FLUFF.LT05`). A file sqlfluff cannot parse yields `FLUFF.PRS` rather than passing silently.
 `dpf_as_of()` and the `source.`/`product.` names parse as an ordinary function and dotted
 tables, so no preprocessing is needed. `-- noqa: LT05` comments work as in sqlfluff.
@@ -182,5 +166,4 @@ would be unsafe:
 | ST06 | Its autofix reorders SELECT targets, which changes output column order. |
 | ST09 | Its autofix swaps the operands of join conditions, which is churn. |
 
-`dpf fmt [PRODUCTS]` applies sqlfluff's autofixes to model files. Review the diff: formatting changes
-the product hash, and with it any released version's content.
+`dpf lint --fix` applies sqlfluff's autofixes to model files. Review the diff.

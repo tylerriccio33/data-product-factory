@@ -120,14 +120,16 @@ def sync_contract(
     project: Project,
     analysis: ProjectAnalysis,
     name: str,
-    add_outputs: list[str] | None = None,
 ) -> str:
     """Returns the regenerated contract.yaml text."""
     product = project.products[name]
-    outputs = sorted({*product.contract.outputs, *(add_outputs or [])})
+    outputs = sorted(product.contract.outputs)
     missing = [o for o in outputs if o not in product.models]
     if missing:
-        raise FactoryError(f"No model file for output(s): {', '.join(missing)}")
+        raise FactoryError(
+            f"No model file for output(s) {', '.join(missing)} of {name}: "
+            f"add {product.rel_dir}/models/<output>.sql, or remove the entry from contract.yaml"
+        )
 
     product_analysis = analysis.of(name)
     document: dict[str, Any] = {"outputs": {}}
@@ -135,7 +137,7 @@ def sync_contract(
         model = product_analysis.models[output]
         if model.qualified is None:
             raise FactoryError(
-                f"Cannot sync: model {output} doesn't pass analysis. Run `dpf check {name}`."
+                f"Cannot sync: model {output} doesn't pass analysis. Run `dpf lint {name}`."
             )
         lineage = product_analysis.lineage.get(output, {})
         existing = product.contract.outputs.get(output)
@@ -151,7 +153,7 @@ def sync_contract(
             )
             for column in model.columns
         ]
-        grain = existing.grain if existing else sorted(min(model.keys, key=len, default=[]))
+        grain = (existing.grain if existing else []) or sorted(min(model.keys, key=len, default=[]))
         entry: dict[str, Any] = {
             "description": existing.description if existing else "",
             "grain": grain,

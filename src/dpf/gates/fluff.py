@@ -2,7 +2,7 @@
 
 sqlglot-based rules in `sql.lint` own semantics. This gate only owns layout, casing and naming
 style, on `products/<p>/models/*.sql`. It never sees generated bundles. Findings use the rule id
-`FLUFF.<sqlfluff code>`, e.g. `FLUFF.LT01`, so waivers and severity overrides address them
+`FLUFF.<sqlfluff code>`, e.g. `FLUFF.LT01`, so severity overrides address them
 like any other rule.
 """
 
@@ -106,7 +106,7 @@ def _finding(ctx: CoreGateContext, model_name: str, path: str, violation: Any) -
         hint=(
             "Fix the syntax. If it is valid Trino, add `-- noqa: PRS` or report it to sqlfluff."
             if parse_error
-            else f"`dpf fmt` fixes many of these. Rule reference: {DOCS_URL}"
+            else f"`dpf lint --fix` fixes many of these. Rule reference: {DOCS_URL}"
         ),
     ).model_copy(update={"column": violation.line_pos})
 
@@ -153,6 +153,6 @@ def register_fluff(registry: Registry) -> None:
             "A sqlfluff style rule, e.g. FLUFF.LT01 (layout), CP01 (capitalisation), AL (aliasing)",
             f"The suffix is the sqlfluff rule code; see {DOCS_URL}. Configure in .sqlfluff at the "
             "project root, or with `with:` options on the gate.",
-            "`dpf fmt` autofixes most layout and capitalisation findings.",
+            "`dpf lint --fix` autofixes most layout and capitalisation findings.",
         )
     )

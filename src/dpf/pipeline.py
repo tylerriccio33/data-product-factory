@@ -1,4 +1,4 @@
-"""Runs configured gates over products: planning, waivers, and final status."""
+"""Runs configured gates over products: planning, severity overrides, and final status."""
 
 from __future__ import annotations
 
@@ -6,25 +6,22 @@ import json
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import date
 from typing import Any
 
-import sqlglot
 from pydantic import BaseModel, ValidationError
 
-from dpf import __version__
 from dpf.errors import ConfigError
-from dpf.findings import Finding, GateKind, GateOutcome, GateResult, Severity, Status
-from dpf.hashing import digest
+from dpf.findings import Finding, GateOutcome, GateResult, Severity, Status
 from dpf.models import GateConfig, PipelineConfig, StageConfig
-from dpf.plugins.api import CoreGateContext, Gate, InputScope, PipelineEvent
+from dpf.plugins.api import CoreGateContext, Gate, PipelineEvent
 from dpf.plugins.bridge import gate_context, run_summary
 from dpf.plugins.views import RunSummary
 from dpf.project import Product, Project
 from dpf.sql.analysis import ProductAnalysis, ProjectAnalysis
 
-FAST_PROFILE = "fast"
-FULL_PROFILE = "full"
+# `dpf lint` is static: the DuckDB runtime and the agent-review stub run only under `dpf done`
+# (the runtime through `dpf test`'s own code path) and `dpf test`.
+LINT_SKIPS = frozenset({"runtime.duckdb", "review.agent"})
 
 
 def default_pipeline() -> PipelineConfig:
@@ -44,29 +41,12 @@ def default_pipeline() -> PipelineConfig:
                     gate("grain.proof", needs=["sql.lint"]),
                     gate("sla.budget"),
                     gate("docs.coverage"),
-                    gate("contract.semver"),
-                    gate("contract.immutable"),
                     gate("contract.consumers"),
                     gate("docs.examples", needs=["sql.lint"]),
                     gate("sql.fluff"),
                 ],
             ),
-            StageConfig(
-                name="review",
-                gates=[
-                    GateConfig(
-                        uses="review.agent", id="review.semantic", with_={"rubric": "semantic"}
-                    ),
-                    GateConfig(
-                        uses="review.agent",
-                        id="review.adversarial",
-                        with_={"rubric": "adversarial"},
-                        needs=["review.semantic"],
-                    ),
-                ],
-            ),
-        ],
-        profiles={FAST_PROFILE: ["static"], FULL_PROFILE: ["static", "review"]},
+        ]
     )
 
 
@@ -82,21 +62,9 @@ class PlannedGate:
     validated: BaseModel
 
 
-def plan_pipeline(project: Project, profile: str = FULL_PROFILE) -> list[PlannedGate]:
+def plan_pipeline(project: Project) -> list[PlannedGate]:
     """Validate the whole pipeline before running anything, so config errors surface first."""
     pipeline = effective_pipeline(project)
-    names = {stage.name for stage in pipeline.stages}
-    if profile == FULL_PROFILE and FULL_PROFILE not in pipeline.profiles:
-        selected = names
-    elif profile not in pipeline.profiles:
-        known = ", ".join(sorted(pipeline.profiles)) or "(none)"
-        raise ConfigError(f"Unknown pipeline profile {profile!r}. Defined: {known}")
-    else:
-        selected = set(pipeline.profiles[profile])
-        unknown = selected - names
-        if unknown:
-            raise ConfigError(f"Profile {profile!r} names unknown stages: {sorted(unknown)}")
-
     planned: list[PlannedGate] = []
     seen: set[str] = set()
     for stage in pipeline.stages:
@@ -115,8 +83,7 @@ def plan_pipeline(project: Project, profile: str = FULL_PROFILE) -> list[Planned
                 validated = gate_type.Config.model_validate(config.with_)
             except ValidationError as exc:
                 raise ConfigError(f"Gate {gate_id!r} has invalid `with` config: {exc}") from exc
-            if stage.name in selected:
-                planned.append(PlannedGate(stage, config, gate_type(), validated))
+            planned.append(PlannedGate(stage, config, gate_type(), validated))
     return planned
 
 
@@ -126,36 +93,9 @@ def _applies(config: GateConfig, product: Product) -> bool:
     return config.tags is None or bool(set(config.tags) & set(product.spec.tags))
 
 
-def toolchain() -> dict[str, str]:
-    return {"dpf": __version__, "sqlglot": sqlglot.__version__}
-
-
-def scope_identity(ctx: CoreGateContext, scope: InputScope) -> dict[str, str]:
-    if scope is InputScope.PROJECT:
-        return {"project": ctx.project.project_hash()}
-    return {"closure": ctx.project.closure_hash(ctx.product.name)}
-
-
 def _visible_to(gate: Gate, ctx: CoreGateContext) -> Any:
     """Built-in gates get the factory's own context. Plugin gates get the frozen public view."""
     return ctx if type(gate).__module__.startswith("dpf.") else gate_context(ctx)
-
-
-def fingerprint(planned: PlannedGate, ctx: CoreGateContext) -> str:
-    """Everything a gate's answer depends on. Evidence records it so `dpf prove` sees drift."""
-    gate = planned.gate
-    return digest(
-        {
-            "gate": gate.id,
-            "product": ctx.product.name,
-            "config": planned.validated.model_dump(mode="json"),
-            "inputs": scope_identity(ctx, gate.scope),
-            "extra": gate.extra_inputs(_visible_to(gate, ctx)),
-            "env": ctx.env,
-            "plugins": ctx.project.registry.identity,
-            "toolchain": toolchain(),
-        }
-    )
 
 
 def _normalize(outcome: GateOutcome | Iterable[Finding]) -> GateOutcome:
@@ -164,40 +104,25 @@ def _normalize(outcome: GateOutcome | Iterable[Finding]) -> GateOutcome:
     return GateOutcome(findings=list(outcome))
 
 
-def apply_policy(
-    findings: list[Finding], config: GateConfig, product: Product, today: date
-) -> tuple[list[Finding], set[int]]:
-    """Severity overrides and waivers are applied to a gate's raw findings."""
-    used: set[int] = set()
+def apply_policy(findings: list[Finding], config: GateConfig) -> list[Finding]:
+    """Severity overrides are applied to a gate's raw findings."""
     output: list[Finding] = []
     for finding in findings:
-        current = finding
-        override = config.severity.get(current.rule)
+        override = config.severity.get(finding.rule)
         if override is not None:
-            current = current.model_copy(update={"severity": override})
-        for index, waiver in enumerate(product.waivers):
-            if waiver.rule != current.rule or waiver.expires < today:
-                continue
-            if waiver.match and waiver.match not in current.message:
-                continue
-            current = current.model_copy(
-                update={"waived_by": f"{waiver.owner}: {waiver.reason} (until {waiver.expires})"}
-            )
-            used.add(index)
-            break
-        output.append(current)
-    return output, used
+            finding = finding.model_copy(update={"severity": override})
+        output.append(finding)
+    return output
 
 
 def status_from(outcome: GateOutcome, findings: list[Finding]) -> Status:
     if outcome.status is Status.ERRORED:
         return Status.ERRORED
     if outcome.status is not None and outcome.status is not Status.FAILED:
-        unwaived_errors = [f for f in findings if f.severity is Severity.ERROR and not f.waived_by]
-        if unwaived_errors:
+        if any(f.severity is Severity.ERROR for f in findings):
             return Status.FAILED
         return outcome.status
-    failed = any(f.severity is Severity.ERROR and not f.waived_by for f in findings)
+    failed = any(f.severity is Severity.ERROR for f in findings)
     return Status.FAILED if failed else Status.PASSED
 
 
@@ -206,29 +131,18 @@ class PipelineRun:
     results: list[GateResult] = field(default_factory=list)
     load_findings: list[Finding] = field(default_factory=list)
     warnings: list[Finding] = field(default_factory=list)
-    profile: str = FULL_PROFILE
 
     def for_product(self, product: str) -> list[GateResult]:
         return [r for r in self.results if r.product == product]
 
     @property
-    def next_actions(self) -> list[str]:
-        return [
-            f"{r.product}/{r.gate_id}: {r.next_action}"
-            for r in self.results
-            if r.next_action and r.status is Status.PENDING
-        ]
-
-    @property
     def exit_code(self) -> int:
-        """0 proven, 1 something is wrong, 3 only waiting on reviews, which isn't an error."""
+        """0 clean, 1 something is wrong."""
         if self.load_findings:
             return 1
         statuses = {r.status for r in self.results}
         if statuses & {Status.FAILED, Status.ERRORED}:
             return 1
-        if Status.PENDING in statuses:
-            return 3
         return 1 if Status.BLOCKED in statuses else 0
 
 
@@ -254,9 +168,7 @@ def _context(
 def _run_gate(planned: PlannedGate, ctx: CoreGateContext) -> tuple[GateResult, GateOutcome]:
     gate = planned.gate
     started = time.perf_counter()
-    key = ""
     try:
-        key = fingerprint(planned, ctx)
         outcome = _normalize(gate.run(_visible_to(gate, ctx)))
     except Exception as exc:  # a crashing plugin must never crash the factory or pass silently
         outcome = GateOutcome(
@@ -277,10 +189,8 @@ def _run_gate(planned: PlannedGate, ctx: CoreGateContext) -> tuple[GateResult, G
         product=ctx.product.name,
         status=Status.PASSED,
         metrics=outcome.metrics,
-        fingerprint=key,
         duration_ms=int((time.perf_counter() - started) * 1000),
         stage=planned.stage.name,
-        next_action=outcome.next_action,
     )
     return result, outcome
 
@@ -288,22 +198,21 @@ def _run_gate(planned: PlannedGate, ctx: CoreGateContext) -> tuple[GateResult, G
 def run_pipeline(
     project: Project,
     products: list[str] | None = None,
-    profile: str = FULL_PROFILE,
     env: str | None = None,
     only_gates: set[str] | None = None,
+    skip_uses: frozenset[str] = frozenset(),
 ) -> PipelineRun:
     env_name = env or project.config.verify_environment
     environment = project.config.environments.get(env_name)
     if environment is None:
         raise ConfigError(f"Unknown environment {env_name!r}")
-    plan = plan_pipeline(project, profile)
-    run = PipelineRun(load_findings=list(project.load_findings), profile=profile)
+    plan = [p for p in plan_pipeline(project) if p.config.uses not in skip_uses]
+    run = PipelineRun(load_findings=list(project.load_findings))
     if run.load_findings:
         return run
 
     registry = project.registry
     analysis = ProjectAnalysis(project)
-    today = date.today()
     selected = products or project.topo_order
     for name in selected:
         if name not in project.products:
@@ -313,7 +222,6 @@ def run_pipeline(
         product = project.products[name]
         product_analysis = analysis.of(name)
         statuses: dict[str, Status] = {}
-        used_waivers: set[int] = set()
         halted_stage: str | None = None
         for planned in plan:
             config = planned.config
@@ -324,8 +232,7 @@ def run_pipeline(
             blockers = [
                 need
                 for need in config.needs
-                if statuses.get(need)
-                in {Status.FAILED, Status.ERRORED, Status.BLOCKED, Status.PENDING}
+                if statuses.get(need) in {Status.FAILED, Status.ERRORED, Status.BLOCKED}
             ]
             halted = halted_stage is not None and halted_stage != planned.stage.name
             if blockers or halted:
@@ -344,8 +251,7 @@ def run_pipeline(
             else:
                 ctx = _context(project, product, product_analysis, analysis, planned, env_name)
                 result, outcome = _run_gate(planned, ctx)
-                findings, used = apply_policy(outcome.findings, config, product, today)
-                used_waivers |= used
+                findings = apply_policy(outcome.findings, config)
                 result.findings = findings
                 result.status = status_from(outcome, findings)
                 if config.allow_failure and result.status is Status.FAILED:
@@ -363,68 +269,16 @@ def run_pipeline(
                 not planned.stage.continue_on_failure
             ):
                 halted_stage = planned.stage.name
-        run.results.extend(
-            _waiver_result(
-                product,
-                used_waivers,
-                today,
-                audit_unused=profile == FULL_PROFILE and only_gates is None,
-            )
-        )
     run.warnings.extend(registry.emit(PipelineEvent.PIPELINE_FINISHED, run_summary(run)))
     return run
-
-
-def _waiver_result(
-    product: Product, used: set[int], today: date, audit_unused: bool
-) -> list[GateResult]:
-    findings: list[Finding] = []
-    file = f"{product.rel_dir}/waivers.yaml"
-    for index, waiver in enumerate(product.waivers):
-        if waiver.expires < today:
-            findings.append(
-                Finding(
-                    rule="WAIVER001",
-                    severity=Severity.ERROR,
-                    message=f"Waiver for {waiver.rule} expired on {waiver.expires}",
-                    file=file,
-                    hint="Fix the underlying finding, or renew the waiver with its owner.",
-                )
-            )
-        elif index not in used and audit_unused:
-            findings.append(
-                Finding(
-                    rule="WAIVER002",
-                    severity=Severity.WARNING,
-                    message=f"Waiver for {waiver.rule} no longer matches any finding",
-                    file=file,
-                    hint="Delete it, so it can't hide a future finding.",
-                )
-            )
-    if not findings:
-        return []
-    failed = any(f.severity is Severity.ERROR for f in findings)
-    return [
-        GateResult(
-            gate_id="waivers",
-            uses="waivers",
-            kind=GateKind.DETERMINISTIC,
-            product=product.name,
-            status=Status.FAILED if failed else Status.PASSED,
-            findings=findings,
-            stage="policy",
-        )
-    ]
 
 
 def as_json(run: RunSummary) -> str:
     return json.dumps(
         {
             "exit_code": run.exit_code,
-            "profile": run.profile,
             "load_findings": [f.model_dump(mode="json") for f in run.load_findings],
             "warnings": [f.model_dump(mode="json") for f in run.warnings],
-            "next_actions": run.next_actions,
             "results": [r.model_dump(mode="json") for r in run.results],
         },
         indent=2,

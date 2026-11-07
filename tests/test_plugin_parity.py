@@ -207,7 +207,7 @@ def register(registry: PluginRegistry, options: dict) -> None:
 def test_a_plugin_reads_all_sources_environments_and_the_dependency_graph(root: Path) -> None:
     _install(root, "sources", SOURCES_PLUGIN, ["par.sources"])
     project = load(root)
-    run = run_pipeline(project, profile="fast")
+    run = run_pipeline(project)
     metrics = result(run, "customer_intel", "par.sources").metrics
     expected = sorted(f"{c}.{t}" for c, cat in project.catalogs.items() for t in cat.tables)
     assert metrics["tables"] == expected
@@ -220,12 +220,11 @@ def test_a_plugin_reads_all_sources_environments_and_the_dependency_graph(root: 
 
 
 CONSUMER_PLUGIN = """
-from dpf.plugins import Gate, GateContext, GateOutcome, InputScope, PluginRegistry
+from dpf.plugins import Gate, GateContext, GateOutcome, PluginRegistry
 DPF_API_VERSION = 1
 
 class ConsumerReads(Gate):
     id = "par.consumers"
-    scope = InputScope.PROJECT
     def run(self, ctx: GateContext):
         refs = {}
         for name in ctx.project.consumers(ctx.product.name):
@@ -240,7 +239,7 @@ def register(registry: PluginRegistry, options: dict) -> None:
 """
 
 
-def test_a_project_scoped_plugin_gate_reads_a_consumers_sql(root: Path) -> None:
+def test_a_plugin_gate_reads_a_consumers_sql(root: Path) -> None:
     _install(root, "consumers", CONSUMER_PLUGIN, ["par.consumers"])
     run = fast(root)
     refs = result(run, "customer_intel", "par.consumers").metrics["refs"]
@@ -299,7 +298,7 @@ def test_lint_gate_and_artifact_contexts_share_one_accessor(root: Path) -> None:
     _install(root, "shape", SHAPE_PLUGIN, ["par.shape"])
     yaml_edit(root, "factory.yaml", lambda d: d["artifacts"].append("seen"))
     project = load(root)
-    run_pipeline(project, profile="fast")
+    run_pipeline(project)
     analysis = ProjectAnalysis(project)
     files = render_bundle(
         project, analysis, compile_product(project, analysis, "customer_intel", "ci")

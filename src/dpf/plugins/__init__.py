@@ -24,7 +24,6 @@ from dpf.plugins.api import (
     ArtifactGenerator,
     EmptyConfig,
     Gate,
-    InputScope,
     LintRule,
     PipelineEvent,
     Reporter,
@@ -56,7 +55,6 @@ from dpf.plugins.views import (
     SourceInfo,
     StreamInfo,
     UseCaseInfo,
-    WaiverInfo,
     node_line,
 )
 
@@ -97,7 +95,6 @@ __all__ = [
     "GateResult",
     "GrainProof",
     "GrepMatch",
-    "InputScope",
     "LintContext",
     "LintRule",
     "ModelInfo",
@@ -125,7 +122,6 @@ __all__ = [
     "StreamConfig",
     "StreamInfo",
     "UseCaseInfo",
-    "WaiverInfo",
     "node_line",
 ]
 

@@ -39,7 +39,7 @@ def references(ctx: CoreLintContext) -> Iterator[Finding]:
     assert ctx.model.ast is not None
     spec = ctx.product.spec.consumes
     declared_sources = set(spec.sources)
-    declared_products = {d.product for d in spec.products}
+    declared_products = set(spec.products)
     for ref in ctx.model.refs:
         location = Finding(
             rule="SQL004",
@@ -65,7 +65,14 @@ def references(ctx: CoreLintContext) -> Iterator[Finding]:
             )
         elif ref.kind == "source":
             if ctx.project.source_table(ref.dependency) is None:
-                yield location.model_copy(update={"message": f"Unknown source table {ref.logical}"})
+                yield location.model_copy(
+                    update={
+                        "message": f"Unknown source table {ref.logical}",
+                        "hint": f"Add table {ref.dependency.split('.')[-1]!r} to "
+                        f"catalogs/{ref.dependency.split('.')[0]}.yaml, and list that catalog "
+                        "under `catalogs:` in factory.yaml.",
+                    }
+                )
             elif ref.dependency not in declared_sources:
                 yield location.model_copy(
                     update={
@@ -85,7 +92,7 @@ def references(ctx: CoreLintContext) -> Iterator[Finding]:
                     update={
                         "rule": "SQL006",
                         "message": f"{ref.logical} is used but not declared in consumes.products",
-                        "hint": f"Add {ref.namespace} with its major version to consumes.products.",
+                        "hint": f"Add {ref.namespace} to consumes.products.",
                     }
                 )
 
@@ -208,7 +215,7 @@ def risky_joins(ctx: CoreLintContext) -> Iterator[Finding]:
                 "SQL015",
                 f"Join has no explicit condition: {' '.join(join.sql(dialect='trino').split())}",
                 join,
-                "Spell out the ON condition. For an intended cross join, add a waiver.",
+                "Spell out the ON condition, or filter the join explicitly.",
                 Severity.WARNING,
             )
 
@@ -450,7 +457,7 @@ RULE_DOCS = [
         "Fix or remove the hook in the named plugin.",
     ),
     RuleDoc("GATE001", "A gate was held back because something it depends on did not pass"),
-    RuleDoc("LOAD001", "A required product file is missing", fix="See `dpf new product`."),
+    RuleDoc("LOAD001", "A required product file is missing", fix="See `dpf init`."),
     RuleDoc("LOAD002", "A YAML file does not match its schema", fix="Fix the named field."),
     RuleDoc("LOAD003", "A YAML file does not parse"),
     RuleDoc("LOAD004", "product.yaml's name differs from its directory"),
@@ -486,7 +493,13 @@ RULE_DOCS = [
     ),
     RuleDoc("SQL009", "A published model uses SELECT *"),
     RuleDoc("SQL010", "A column does not resolve against the catalog or upstream contract"),
-    RuleDoc("SQL011", "A model is valid but too complex for static analysis"),
+    RuleDoc(
+        "SQL011",
+        "A model could not be statically analyzed",
+        "Column resolution failed in a way no other rule names, so the semantic rules can't "
+        "check the model. It is an error: an unanalyzed model is never a pass.",
+        "Simplify the query, or split it into smaller models.",
+    ),
     RuleDoc("SQL012", "A query depends on arbitrary row order"),
     RuleDoc(
         "SQL013",
@@ -502,7 +515,7 @@ RULE_DOCS = [
     RuleDoc("CG004", "A contract guarantee has no generated check"),
     RuleDoc("CG005", "A contract's physical layout refers to an unknown column"),
     RuleDoc("CONTRACT001", "A contract output has no model, or the contract declares none"),
-    RuleDoc("CONTRACT002", "Model columns differ from the contract", fix="`dpf contract sync`."),
+    RuleDoc("CONTRACT002", "Model columns differ from the contract", fix="`dpf sync`."),
     RuleDoc("CONTRACT003", "A model column's type differs from the contract"),
     RuleDoc(
         "CONTRACT004",
@@ -532,8 +545,7 @@ RULE_DOCS = [
         "CTEs, UNION branches, UNNEST, sibling models, and consumed products. A source tagged "
         "pii needs classification pii (or restricted) on every output column that is computed "
         "from it, including one that only uses it in a CASE condition.",
-        "Set the contract classification to the tag, stop selecting the column, or record a "
-        "waiver with the data owner's reason (see `dpf lineage PRODUCT --pii`).",
+        "Set the contract classification to the tag, or stop selecting the column.",
     ),
     RuleDoc("LINEAGE002", "A column with a forbidden tag reaches an output"),
     RuleDoc(
@@ -546,7 +558,7 @@ RULE_DOCS = [
         "The column never appears in an output's value, so this is a warning, not an error. "
         "Row counts and groupings can still reveal it, for example a filter on one person.",
         "Confirm the output cannot be used to infer the column, or classify the output at "
-        "least as sensitive as the tag. A waiver for LINEAGE004 records the decision.",
+        "least as sensitive as the tag.",
     ),
     RuleDoc(
         "MON001",
@@ -567,23 +579,19 @@ RULE_DOCS = [
     RuleDoc("DOC003", "A column or output is undocumented"),
     RuleDoc("DOC004", "The README mentions a column that doesn't exist"),
     RuleDoc("DOC005", "Too few use cases are declared for this to be a data product"),
-    RuleDoc("DOC010", "A SQL example in the README doesn't work"),
-    RuleDoc("SEMVER001", "The version bump is too small for the contract changes"),
-    RuleDoc("SEMVER002", "The version moved backward relative to the latest release"),
-    RuleDoc("SEMVER003", "A released version's content was changed in place"),
-    RuleDoc("CONSUMER001", "A consumer pins a different major version"),
-    RuleDoc("CONSUMER002", "A consumer reads a column this contract no longer offers"),
-    RuleDoc("REVIEW001", "No verdict exists for this review step"),
     RuleDoc(
-        "REVIEW002",
-        "The verdict is stale: the reviewed inputs have changed",
-        fix="Generate a new packet with `dpf review packet` and review again.",
+        "DOC006",
+        "A scaffold placeholder is still in product.yaml, contract.yaml, the README, or an "
+        "example catalog the product consumes",
+        "`dpf init` fills these files with text marked TODO(dpf), including an example source "
+        "catalog. Leaving any of it means the product is not finished. Only that marker counts: "
+        "ordinary prose that mentions TODO does not. Placeholder use cases do not satisfy DOC005.",
+        "Replace each TODO(dpf) text with real content. For the example catalog, write the real "
+        "catalog (or delete the TODO note once the example is real) and replace its fixture.",
     ),
-    RuleDoc("REVIEW003", "The verdict skips rubric criteria or contradicts itself"),
-    RuleDoc("REVIEW004", "A citation refers to a file not in the packet"),
-    RuleDoc("REVIEW005", "A citation's quote isn't at the cited location"),
-    RuleDoc("REVIEW008", "Review steps required to be independent shared a session"),
-    RuleDoc("REVIEW009", "The reviewer requested changes"),
+    RuleDoc("DOC010", "A SQL example in the README doesn't work"),
+    RuleDoc("CONSUMER002", "A consumer reads a column this contract no longer offers"),
+    RuleDoc("REVIEW001", "Agent reviews are not implemented: this step reported nothing"),
     RuleDoc(
         "SEM001",
         "A WHERE clause cancels a LEFT JOIN",
@@ -631,8 +639,6 @@ RULE_DOCS = [
     ),
     RuleDoc("EXT001", "An external gate reported a problem"),
     RuleDoc("EXT002", "An external gate failed to run or produced unreadable output"),
-    RuleDoc("WAIVER001", "A waiver has expired"),
-    RuleDoc("WAIVER002", "A waiver no longer matches any finding"),
 ]
 
 

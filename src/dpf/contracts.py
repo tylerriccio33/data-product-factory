@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import IntEnum
 
-from dpf.models import Contract, parse_semver
+from dpf.models import Contract, format_duration, parse_semver
 
 
 class Bump(IntEnum):
@@ -88,14 +88,13 @@ def diff_contracts(old: Contract, new: Contract) -> list[ContractChange]:
             if a.checks.range != b.checks.range:
                 add(Bump.MAJOR, f"{label}: contracted range changed")
 
-    if new.sla.freshness > old.sla.freshness:
-        add(Bump.MAJOR, f"SLA weakened: freshness {old.sla.freshness} -> {new.sla.freshness}")
-    elif new.sla.freshness < old.sla.freshness:
-        add(Bump.MINOR, f"SLA tightened: freshness {old.sla.freshness} -> {new.sla.freshness}")
-    if new.sla.schedule > old.sla.schedule:
-        add(Bump.MAJOR, f"SLA weakened: schedule {old.sla.schedule} -> {new.sla.schedule}")
-    elif new.sla.schedule < old.sla.schedule:
-        add(Bump.MINOR, f"SLA tightened: schedule {old.sla.schedule} -> {new.sla.schedule}")
+    for field in ("freshness", "schedule"):
+        before, after = getattr(old.sla, field), getattr(new.sla, field)
+        move = f"{field} {format_duration(before)} -> {format_duration(after)}"
+        if after > before:
+            add(Bump.MAJOR, f"SLA weakened: {move}")
+        elif after < before:
+            add(Bump.MINOR, f"SLA tightened: {move}")
     return changes
 
 

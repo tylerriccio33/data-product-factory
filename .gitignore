@@ -10,7 +10,6 @@ wheels/
 .venv
 
 # Factory local state
-.dpf/
 target/
 *.duckdb
 *.duckdb.wal

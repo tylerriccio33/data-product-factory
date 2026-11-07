@@ -35,7 +35,6 @@ from dpf.plugins.views import (
     SourceInfo,
     StreamInfo,
     UseCaseInfo,
-    WaiverInfo,
 )
 
 if TYPE_CHECKING:
@@ -235,9 +234,6 @@ def _product_info(
         use_cases=tuple(UseCaseInfo(u.name, u.consumer, u.description) for u in spec.use_cases),
         rel_dir=product.rel_dir,
         readme=product.readme,
-        waivers=tuple(
-            WaiverInfo(w.rule, w.reason, w.owner, w.expires, w.match) for w in product.waivers
-        ),
         outputs=_freeze({n: _output_info(n, o) for n, o in product.contract.outputs.items()}),
         sla=SlaInfo(product.contract.sla.freshness, product.contract.sla.schedule),
         models=_freeze(
@@ -248,7 +244,7 @@ def _product_info(
             }
         ),
         consumed_sources=tuple(spec.consumes.sources),
-        consumed_products=_freeze({d.product: d.major for d in spec.consumes.products}),
+        consumed_products=tuple(spec.consumes.products),
         lineage=_freeze(
             {
                 model: _freeze(
@@ -293,7 +289,6 @@ def project_info(project: Project, analysis: ProjectAnalysis) -> ProjectInfo:
                     e.schema_prefix,
                     _freeze(e.source_catalogs),
                     e.as_of,
-                    e.require_release,
                 )
                 for n, e in project.config.environments.items()
             }
@@ -354,10 +349,8 @@ def artifact_context(ctx: CoreArtifactContext) -> ArtifactContext:
 
 def run_summary(run: PipelineRun) -> RunSummary:
     return views.RunSummary(
-        profile=run.profile,
         exit_code=run.exit_code,
         results=tuple(r.model_copy(deep=True) for r in run.results),
         load_findings=tuple(f.model_copy(deep=True) for f in run.load_findings),
-        next_actions=tuple(run.next_actions),
         warnings=tuple(run.warnings),
     )

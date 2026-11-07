@@ -16,4 +16,4 @@ use_cases:
 consumes:
   sources: []
   products:
-    - {product: customer_intel, major: 1}
+    - customer_intel

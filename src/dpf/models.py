@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from datetime import date, timedelta
+from datetime import timedelta
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator
@@ -26,6 +26,19 @@ def parse_duration(value: Any) -> timedelta:
 
 
 Duration = Annotated[timedelta, BeforeValidator(parse_duration)]
+
+
+def format_duration(value: timedelta) -> str:
+    """A readable duration for messages: `1d 6h`, `90m`... never `1 day, 6:00:00`."""
+    total = int(value.total_seconds())
+    if total == 0:
+        return "0s"
+    parts = []
+    for unit, size in (("d", 86400), ("h", 3600), ("m", 60), ("s", 1)):
+        count, total = divmod(total, size)
+        if count:
+            parts.append(f"{count}{unit}")
+    return " ".join(parts)
 
 
 def parse_semver(version: str) -> tuple[int, int, int]:
@@ -79,14 +92,9 @@ class SourceCatalog(Strict):
 # --- Data products -------------------------------------------------------------------------
 
 
-class ProductDependency(Strict):
-    product: str
-    major: int
-
-
 class Consumes(Strict):
     sources: list[str] = Field(default_factory=list)
-    products: list[ProductDependency] = Field(default_factory=list)
+    products: list[str] = Field(default_factory=list)
 
 
 class UseCase(Strict):
@@ -174,15 +182,6 @@ class Contract(Strict):
     sla: SlaSpec
 
 
-class Waiver(Strict):
-    rule: str
-    reason: Annotated[str, Field(min_length=15)]
-    owner: str
-    expires: date
-    # Optional substring of the finding's message, for narrowing the waiver.
-    match: str | None = None
-
-
 # --- Factory configuration -----------------------------------------------------------------
 
 
@@ -200,8 +199,6 @@ class EnvironmentConfig(Strict):
     source_catalogs: dict[str, str] = Field(default_factory=dict)
     # Pinned logical clock, or "now" to use the cluster's clock when the bundle runs.
     as_of: str = "now"
-    # Refuse to generate anything that does not match a released manifest.
-    require_release: bool = False
 
 
 class GateConfig(Strict):
@@ -231,7 +228,8 @@ class StageConfig(Strict):
 
 class PipelineConfig(Strict):
     stages: list[StageConfig]
-    profiles: dict[str, list[str]] = Field(default_factory=dict)
+    # Pipeline profiles were removed. Accepted and ignored so existing factory.yaml files load.
+    profiles: dict[str, list[str]] = Field(default_factory=dict, exclude=True)
 
 
 class PluginConfig(Strict):
@@ -246,7 +244,6 @@ class PluginConfig(Strict):
 class FactoryConfig(Strict):
     name: str
     products_dir: str = "products"
-    releases_dir: str = "releases"
     # Source-table test data for the local runtime: <fixtures_dir>/<catalog>/<table>.csv
     fixtures_dir: str = "fixtures"
     catalogs: dict[str, CatalogConfig] = Field(default_factory=dict)

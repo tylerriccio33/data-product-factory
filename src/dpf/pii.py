@@ -228,7 +228,7 @@ def violations(
                         f"{label} is shaped by {tag} column {hit.source}{via}, only in "
                         f"filters, joins, or grouping, but classified {column.classification!r}",
                         "Confirm the column cannot be inferred from the output, or classify it "
-                        f"{required}. Waive with a reason if accepted.",
+                        f"{required}.",
                         warning=True,
                     )
                 elif not hit.products or hit.products[0] not in flagged_products:
@@ -241,24 +241,10 @@ def violations(
     return found
 
 
-def _waiver_for(product: Product, violation: Violation) -> dict[str, str] | None:
-    for waiver in product.waivers:
-        if waiver.rule == violation.rule and (
-            not waiver.match or waiver.match in violation.message
-        ):
-            return {
-                "rule": waiver.rule,
-                "owner": waiver.owner,
-                "reason": waiver.reason,
-                "expires": waiver.expires.isoformat(),
-            }
-    return None
-
-
 def pii_report(project: Project, analysis: ProjectAnalysis, product: Product) -> dict[str, Any]:
     """Every sensitive output column, where its sensitivity comes from, and how it was classified.
 
-    Deterministic: waivers are listed with their expiry date, never judged against today's date.
+    Deterministic: nothing here depends on today's date.
     """
     tracer = Tracer(project, analysis)
     problems = violations(project, analysis, product, forbidden_tags(project), tracer)
@@ -280,19 +266,14 @@ def pii_report(project: Project, analysis: ProjectAnalysis, product: Product) ->
             if not grouped and _rank(column.classification) < _rank("pii"):
                 continue
             found = by_column.get((name, column.name), [])
-            entries = [
-                {"rule": f.rule, "message": f.message, "waiver": _waiver_for(product, f)}
-                for f in found
-            ]
+            entries = [{"rule": f.rule, "message": f.message} for f in found]
             required = max(
                 (TAG_CLASSIFICATION[tag] for _, tag, i in grouped if i == DIRECT),
                 key=_rank,
                 default=None,
             )
-            if any(e["waiver"] is None and not _is_warning(found, e) for e in entries):
+            if any(not _is_warning(found, e) for e in entries):
                 status = "violation"
-            elif any(e["waiver"] for e in entries):
-                status = "waived"
             elif entries:
                 status = "indirect"
             else:
@@ -324,7 +305,7 @@ def pii_report(project: Project, analysis: ProjectAnalysis, product: Product) ->
             "columns": len(columns),
             **{
                 s: sum(1 for c in columns if c["status"] == s)
-                for s in ("ok", "indirect", "waived", "violation")
+                for s in ("ok", "indirect", "violation")
             },
         },
         "columns": columns,

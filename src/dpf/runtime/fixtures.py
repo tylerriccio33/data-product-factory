@@ -15,7 +15,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from dpf.codegen import literal, quote
-from dpf.hashing import digest, hash_file
 from dpf.models import SourceTable
 from dpf.project import Project
 
@@ -35,12 +34,6 @@ class Fixture:
 def fixture_path(project: Project, ref: str) -> Path:
     catalog, _, table = ref.partition(".")
     return project.root / project.config.fixtures_dir / catalog / f"{table}.csv"
-
-
-def fixtures_hash(project: Project, refs: list[str]) -> str:
-    """Identity of the fixture files a run depends on. A missing file is part of the identity."""
-    paths = {ref: fixture_path(project, ref) for ref in sorted(refs)}
-    return digest({ref: hash_file(p) if p.is_file() else None for ref, p in paths.items()})
 
 
 def load_fixture(project: Project, ref: str, table: SourceTable) -> Fixture:

@@ -50,18 +50,13 @@ def test_product_cycle_is_load005(root: Path) -> None:
     yaml_edit(
         root,
         f"{CI}/product.yaml",
-        lambda d: d["consumes"]["products"].append({"product": "attrition_signals", "major": 1}),
+        lambda d: d["consumes"]["products"].append("attrition_signals"),
     )
     run = fast(root)
     cycles = [f for f in run.load_findings if f.rule == "LOAD005"]
     assert cycles
     assert "customer_intel" in cycles[0].message
     assert "attrition_signals" in cycles[0].message
-
-
-def test_malformed_waiver_is_a_load_finding(root: Path) -> None:
-    write(root, f"{CI}/waivers.yaml", "- rule: LINEAGE001\n  reason: too short\n")
-    assert "LOAD002" in _load_rules(root)
 
 
 def test_every_malformed_product_is_reported_in_one_run(root: Path) -> None:
@@ -101,11 +96,9 @@ def test_find_root_walks_up_and_fails_cleanly(root: Path, tmp_path: Path) -> Non
 def test_unknown_product_and_environment_are_config_errors(root: Path) -> None:
     project = load_project(root)
     with pytest.raises(ConfigError, match="Unknown product"):
-        run_pipeline(project, ["nope"], profile="fast")
+        run_pipeline(project, ["nope"])
     with pytest.raises(ConfigError, match="Unknown environment"):
-        run_pipeline(project, profile="fast", env="staging")
-    with pytest.raises(ConfigError, match="Unknown pipeline profile"):
-        run_pipeline(project, profile="turbo")
+        run_pipeline(project, env="staging")
 
 
 def test_missing_plugin_file_is_a_plugin_error(root: Path) -> None:

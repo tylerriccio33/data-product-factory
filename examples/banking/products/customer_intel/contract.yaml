@@ -39,9 +39,9 @@ outputs:
         - private
     - name: age_band
       type: VARCHAR
-      description: Coarse age bucket as of the logical clock. Confidential, and never for credit decisions.
+      description: Coarse age bucket as of the logical clock. Derived from date of birth, so pii, and never for credit decisions.
       nullable: true
-      classification: confidential
+      classification: pii
     - name: tenure_days
       type: INTEGER
       description: Days between onboarding and the logical clock.

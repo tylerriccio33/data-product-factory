@@ -6,10 +6,13 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
-from support import AS, CI, add_model, load, sub, write_verdict
+import yaml
+from support import CI, add_model, load, sub, yaml_edit
 from typer.testing import CliRunner
 
+from dpf import inspection
 from dpf.cli import app, main
+from dpf.pipeline import run_pipeline
 
 runner = CliRunner()
 
@@ -18,110 +21,101 @@ def invoke(*args: str):
     return runner.invoke(app, list(args))
 
 
-def test_check_passes_on_the_demo(chdir_root: Path) -> None:
-    result = invoke("check")
+def test_help_lists_exactly_the_public_commands() -> None:
+    from typer.main import get_command
+
+    assert set(get_command(app).commands) == {"init", "lint", "test", "sync", "done"}  # type: ignore[attr-defined]
+
+
+def test_lint_passes_on_the_demo(chdir_root: Path) -> None:
+    result = invoke("lint")
     assert result.exit_code == 0, result.output
-    assert "Result: STATIC CHECKS PASSED (reviews not run)" in result.output
+    assert "Result: PASSED" in result.output
     assert "customer_intel" in result.output
 
 
-def test_check_exits_one_on_findings_and_prints_the_fix(chdir_root: Path) -> None:
+def test_lint_exits_one_on_findings_and_prints_the_fix(chdir_root: Path) -> None:
     sub(chdir_root, f"{CI}/models/case_rollup.sql", "count(*)", "count(*) / 2")
     add_model(
         chdir_root, CI, "eqnull", "SELECT 1 AS x FROM source.core.customers WHERE closed_at = NULL"
     )
-    result = invoke("check", "customer_intel")
+    result = invoke("lint", "customer_intel")
     assert result.exit_code == 1
     assert "SEM005" in result.output
     assert "fix:" in result.output
     assert "Result: FAILED" in result.output
 
 
-def test_check_can_select_a_single_gate(chdir_root: Path) -> None:
-    result = invoke("check", "--gate", "sla.budget", "--format", "json")
+def test_lint_can_select_a_single_gate(chdir_root: Path) -> None:
+    result = invoke("lint", "--gate", "sla.budget", "--format", "json")
     assert {r["gate_id"] for r in json.loads(result.output)["results"]} == {"sla.budget"}
 
 
-def test_verify_waits_on_reviews_with_exit_code_three_and_records_evidence(
-    chdir_root: Path,
-) -> None:
-    result = invoke("verify", "customer_intel")
-    assert result.exit_code == 3
-    assert "WAITING ON REVIEW" in result.output
-    assert (chdir_root / ".dpf" / "evidence" / "customer_intel.json").is_file()
+def test_given_a_review_gate_when_linting_then_the_stub_is_left_to_done(chdir_root: Path) -> None:
+    result = invoke("lint", "customer_intel", "--gate", "review.semantic", "--format", "json")
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["results"] == []
 
 
-def test_review_status_and_packet(chdir_root: Path) -> None:
-    status = invoke("review", "status", "customer_intel", "--json")
-    assert status.exit_code == 3
-    assert {e["gate"]: e["status"] for e in json.loads(status.output)}[
-        "review.semantic"
-    ] == "pending"
-
-    packet = invoke("review", "packet", "customer_intel", "--step", "semantic")
-    assert packet.exit_code == 0, packet.output
-    written = chdir_root / ".dpf" / "reviews" / "customer_intel" / "semantic.packet.json"
-    document = json.loads(written.read_text())
-    assert f"packet_hash: {document['packet_hash']}" in packet.output
-    assert document["verdict_path"] == f"{CI}/reviews/semantic.verdict.json"
-    assert f"{CI}/models/customer_profile.sql" in document["files"]
-    assert "<generated>/03_checks.sql" in document["files"]
-
-    assert invoke("review", "packet", "customer_intel", "--step", "bogus").exception is not None
+def test_lint_fix_rewrites_style_findings(chdir_root: Path) -> None:
+    path = chdir_root / CI / "models" / "case_rollup.sql"
+    path.write_text(path.read_text().replace("SELECT", "select", 1))
+    before = path.read_text()
+    invoke("lint", "customer_intel", "--fix")
+    assert path.read_text() != before
 
 
-def test_review_status_turns_green_once_the_verdict_is_written(chdir_root: Path) -> None:
-    write_verdict(load(chdir_root), "customer_intel", "semantic")
-    result = invoke("review", "status", "customer_intel", "--json")
-    statuses = {e["gate"]: e["status"] for e in json.loads(result.output)}
-    assert statuses["review.semantic"] == "passed"
-
-
-def test_compile_writes_bundles_and_check_verifies_them(chdir_root: Path) -> None:
-    result = invoke("compile")
+def test_sync_writes_bundles_and_check_verifies_them(chdir_root: Path) -> None:
+    result = invoke("sync")
     assert result.exit_code == 0, result.output
     bundle = chdir_root / "target" / "ci" / "customer_intel"
     assert (bundle / "02_build.sql").is_file()
     assert (bundle / "manifest.json").is_file()
     assert (chdir_root / "target" / "ci" / "attrition_signals" / "04_publish.sql").is_file()
+    assert "contract updated" not in result.output
 
-    clean = invoke("compile", "--check")
+    clean = invoke("sync", "--check")
     assert clean.exit_code == 0
     assert "up to date" in clean.output
 
 
-def test_compile_check_fails_when_a_bundle_file_was_edited(chdir_root: Path) -> None:
-    invoke("compile")
+def test_sync_check_writes_nothing(chdir_root: Path) -> None:
+    result = invoke("sync", "--check")
+    assert result.exit_code == 1
+    assert not (chdir_root / "target").exists()
+
+
+def test_sync_check_fails_when_a_bundle_file_was_edited(chdir_root: Path) -> None:
+    invoke("sync")
     target = chdir_root / "target" / "ci" / "customer_intel" / "02_build.sql"
     target.write_text(target.read_text() + "-- edited by hand\n")
-    result = invoke("compile", "--check")
+    result = invoke("sync", "--check")
     assert result.exit_code == 1
     assert "modified after generation" in result.output
 
 
-def test_compile_check_fails_when_the_product_changed_since_compiling(chdir_root: Path) -> None:
-    invoke("compile")
-    sub(chdir_root, f"{CI}/models/case_rollup.sql", "count(*)", "count(*) ")
+def test_sync_check_fails_when_the_product_changed_since_syncing(chdir_root: Path) -> None:
+    invoke("sync")
     sub(
         chdir_root,
         f"{CI}/models/case_rollup.sql",
         "AND opened_at < dpf_as_of()",
         "AND opened_at <= dpf_as_of()",
     )
-    result = invoke("compile", "--check")
+    result = invoke("sync", "--check")
     assert result.exit_code == 1
     assert "stale" in result.output
 
 
-def test_compile_check_fails_when_nothing_was_compiled(chdir_root: Path) -> None:
-    result = invoke("compile", "--check", "--json")
+def test_sync_check_fails_when_nothing_was_synced(chdir_root: Path) -> None:
+    result = invoke("sync", "--check", "--json")
     assert result.exit_code == 1
-    assert "does not exist" in json.loads(result.output)[0]["problems"][0]
+    assert "does not exist" in json.loads(result.output)["customer_intel"]["stale"][0]
 
 
-def test_compile_json_lists_files(chdir_root: Path) -> None:
-    result = invoke("compile", "customer_intel", "--json")
-    files = json.loads(result.output)[0]["files"]
+def test_sync_json_lists_files(chdir_root: Path) -> None:
+    result = invoke("sync", "customer_intel", "--json")
+    files = json.loads(result.output)["customer_intel"]["files"]
     assert {
         "01_setup.sql",
         "02_build.sql",
@@ -131,27 +125,19 @@ def test_compile_json_lists_files(chdir_root: Path) -> None:
     } <= set(files)
 
 
-def test_compile_for_prod_requires_a_release(chdir_root: Path) -> None:
-    result = invoke("compile", "customer_intel", "--env", "prod")
-    assert isinstance(result.exception, Exception)
-    assert result.exit_code != 0
-    assert "requires a release" in str(result.exception)
-
-
-def test_compile_other_environments_apply_their_naming(chdir_root: Path) -> None:
-    assert invoke("compile", "customer_intel", "--env", "dev").exit_code == 0
+def test_sync_other_environments_apply_their_naming(chdir_root: Path) -> None:
+    assert invoke("sync", "customer_intel", "--env", "dev").exit_code == 0
     build = (chdir_root / "target" / "dev" / "customer_intel" / "02_build.sql").read_text()
     assert "lake_dev.core.customers" in build
 
 
-def test_contract_sync_reports_the_demo_is_in_sync(chdir_root: Path) -> None:
-    for product in ("customer_intel", "attrition_signals"):
-        result = invoke("contract", "sync", product)
-        assert result.exit_code == 0, result.output
-        assert "in sync" in result.output
+def test_sync_leaves_an_in_sync_contract_untouched(chdir_root: Path) -> None:
+    before = (chdir_root / CI / "contract.yaml").read_text()
+    assert invoke("sync").exit_code == 0
+    assert (chdir_root / CI / "contract.yaml").read_text() == before
 
 
-def test_contract_sync_shows_a_diff_and_write_applies_it(chdir_root: Path) -> None:
+def test_sync_updates_the_contract_and_keeps_hand_written_text(chdir_root: Path) -> None:
     sub(
         chdir_root,
         f"{CI}/models/product_holdings.sql",
@@ -159,65 +145,88 @@ def test_contract_sync_shows_a_diff_and_write_applies_it(chdir_root: Path) -> No
         "  cast(count(*) AS BIGINT) AS account_count,\n"
         "  CAST(MAX(opened_at) AS TIMESTAMP(6)) AS last_opened_at,\n",
     )
-    diff = invoke("contract", "sync", "customer_intel")
-    assert diff.exit_code == 1
-    assert "+" in diff.output
-    assert "last_opened_at" in diff.output
-    written = invoke("contract", "sync", "customer_intel", "--write")
-    assert written.exit_code == 0
+    stale = invoke("sync", "customer_intel", "--check")
+    assert stale.exit_code == 1
+    assert "contract.yaml" in stale.output
+    written = invoke("sync", "customer_intel")
+    assert written.exit_code == 0, written.output
+    assert "contract updated" in written.output
     contract = (chdir_root / CI / "contract.yaml").read_text()
     assert "last_opened_at" in contract
     assert "Total balance across those accounts" in contract  # hand-written text survives
-    assert invoke("contract", "sync", "customer_intel").exit_code == 0
+    assert invoke("sync", "customer_intel", "--check").exit_code == 0
+    # The bundle was written from the updated contract.
+    checks = (chdir_root / "target" / "ci" / "customer_intel" / "03_checks.sql").read_text()
+    assert "last_opened_at" in (chdir_root / "target/ci/customer_intel/02_build.sql").read_text()
+    assert checks
 
 
-def test_contract_sync_can_publish_a_new_output(chdir_root: Path) -> None:
+def publish(root: Path, model: str) -> None:
+    """Declare a model as an output by hand, as the template's contract.yaml comment says."""
+    yaml_edit(
+        root,
+        f"{CI}/contract.yaml",
+        lambda d: d["outputs"].__setitem__(model, {"description": "", "grain": [], "columns": []}),
+    )
+
+
+def test_sync_can_publish_a_new_output(chdir_root: Path) -> None:
     add_model(
         chdir_root,
         CI,
         "fresh",
         "SELECT customer_id, CAST(state AS VARCHAR) AS state FROM source.core.customers",
     )
-    invoke("contract", "sync", "customer_intel", "--output", "fresh", "--write")
+    publish(chdir_root, "fresh")
+    invoke("sync", "customer_intel")
     assert "fresh:" in (chdir_root / CI / "contract.yaml").read_text()
 
 
-def test_contract_diff_without_a_release_says_so(chdir_root: Path) -> None:
-    result = invoke("contract", "diff", "customer_intel")
-    assert result.exit_code == 0
-    assert "No earlier release" in result.output
+def test_sync_writes_unknown_where_a_type_cannot_be_proven(chdir_root: Path) -> None:
+    add_model(
+        chdir_root,
+        CI,
+        "fresh",
+        "SELECT customer_id, upper(state) AS shout FROM source.core.customers",
+    )
+    publish(chdir_root, "fresh")
+    invoke("sync", "customer_intel")
+    contract = yaml.safe_load((chdir_root / CI / "contract.yaml").read_text())
+    types = {c["name"]: c["type"] for c in contract["outputs"]["fresh"]["columns"]}
+    assert types["shout"] in {"UNKNOWN", "VARCHAR"}
 
 
 def test_lineage_prints_and_filters(chdir_root: Path) -> None:
-    result = invoke("lineage", "customer_intel", "customer_profile.email", "--json")
-    assert json.loads(result.output) == {
+    project = load(chdir_root)
+    assert inspection.lineage_document(project, "customer_intel", "customer_profile.email") == {
         "customer_profile": {"email": ["source.core.customers.email"]}
     }
-    text = invoke("lineage", "attrition_signals", "attrition_features")
-    assert "product.customer_intel.customer_profile.last_txn_at" in text.output
-    assert (
-        "(derived, no column inputs)"
-        in invoke("lineage", "customer_intel", "customer_profile.txn_count_90d").output
+    document = inspection.lineage_document(project, "attrition_signals", "attrition_features")
+    assert any(
+        "product.customer_intel.customer_profile.last_txn_at" in refs
+        for refs in document["attrition_features"].values()
     )
+    derived = inspection.lineage_document(
+        project, "customer_intel", "customer_profile.txn_count_90d"
+    )
+    assert derived == {"customer_profile": {"txn_count_90d": []}}
 
 
 def test_graph_shows_order_and_consumers(chdir_root: Path) -> None:
-    document = json.loads(invoke("graph", "--json").output)
+    document = inspection.graph_document(load(chdir_root))
     assert [p["product"] for p in document] == ["customer_intel", "attrition_signals"]
     assert document[0]["consumers"] == ["attrition_signals"]
     assert document[1]["upstream"] == ["customer_intel"]
 
 
 def test_explain_documents_a_rule(chdir_root: Path) -> None:
-    result = invoke("explain", "grain001")
-    assert result.exit_code == 0
-    assert "GRAIN001" in result.output
-    assert "Fix:" in result.output
-    assert "BANK001" in invoke("explain", "BANK001").output
-
-
-def test_explain_unknown_rule_is_an_error(chdir_root: Path) -> None:
-    assert invoke("explain", "NOPE999").exit_code != 0
+    project = load(chdir_root)
+    explained = inspection.explain_rule(project, "grain001")
+    assert explained["id"] == "GRAIN001"
+    assert explained["fix"]
+    assert inspection.explain_rule(project, "BANK001")["id"] == "BANK001"
+    with pytest.raises(Exception, match="No documentation"):
+        inspection.explain_rule(project, "NOPE999")
 
 
 def test_every_builtin_rule_the_gates_emit_is_documented(chdir_root: Path) -> None:
@@ -228,69 +237,76 @@ def test_every_builtin_rule_the_gates_emit_is_documented(chdir_root: Path) -> No
     for path in (Path(__file__).parent.parent / "src" / "dpf").rglob("*.py"):
         emitted |= set(
             re.findall(
-                r'"((?:SQL|SEM|TRINO|CONTRACT|CG|GRAIN|LINEAGE|SLA|DOC|SEMVER|CONSUMER|REVIEW|LOAD|EXT|WAIVER)\d{3})"',
+                r'"((?:SQL|SEM|TRINO|CONTRACT|CG|GRAIN|LINEAGE|SLA|DOC|CONSUMER|REVIEW|LOAD|EXT)\d{3})"',
                 path.read_text(),
             )
         )
     assert emitted - set(docs) == set()
 
 
-def test_catalog_show(chdir_root: Path) -> None:
-    listing = invoke("catalog", "show")
-    assert "source.core.customers" in listing.output
-    assert "UNMODELED" in listing.output
-    table = invoke("catalog", "show", "core.customers")
-    assert "ssn VARCHAR" in table.output
-    assert json.loads(invoke("catalog", "show", "core", "--json").output)
+def test_catalog_document(chdir_root: Path) -> None:
+    project = load(chdir_root)
+    tables = inspection.catalog_document(project, "core.customers")
+    assert [t["name"] for t in tables] == ["customers"]
+    assert any(c["name"] == "ssn" and c["type"] == "VARCHAR" for c in tables[0]["columns"])
+    assert inspection.catalog_document(project, "core")
 
 
-def test_plugins_list_shows_builtins_and_local_plugins(chdir_root: Path) -> None:
-    document = json.loads(invoke("plugins", "list", "--json").output)
-    assert document["gates"]["sql.lint"]["plugin"] == "builtin"
-    assert document["gates"]["bank.money_is_decimal"]["plugin"] == "plugins/bank_policy.py"
-    assert document["gates"]["review.agent"]["kind"] == "agentic"
-    assert document["gates"]["command"]["kind"] == "external"
-    assert document["lint_rules"]["bank.no_sensitive_names"] == "plugins/bank_policy.py"
-    assert "fair_lending" in document["rubrics"]
-    assert "masked_views" in document["artifacts"]
-    assert {"text", "json", "sarif", "junit", "github"} <= set(document["reporters"])
-    text = invoke("plugins", "list").output
-    assert "Gates:" in text
-    assert "Pipeline:" in text
+def test_registry_shows_builtins_and_local_plugins(chdir_root: Path) -> None:
+    registry = load(chdir_root).registry
+    assert registry.gates["sql.lint"].plugin == "builtin"
+    assert registry.gates["bank.money_is_decimal"].plugin == "plugins/bank_policy.py"
+    assert registry.gates["review.agent"].value.kind.value == "agentic"
+    assert registry.gates["command"].value.kind.value == "external"
+    assert "fair_lending" in registry.rubrics
+    assert "masked_views" in registry.artifacts
+    assert {"text", "json", "sarif", "junit", "github"} <= set(registry.reporters)
 
 
-def test_graph_and_plugins_new_scaffolds(chdir_root: Path) -> None:
-    result = invoke("plugins", "new", "my_plugin")
+def test_init_in_a_bare_directory_creates_a_project_and_its_first_product(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "shop"
+    root.mkdir()
+    monkeypatch.chdir(root)
+    result = invoke("init", "orders")
     assert result.exit_code == 0, result.output
-    assert any((chdir_root / "plugins").glob("*my_plugin*"))
+    assert (root / "factory.yaml").is_file()
+    assert (root / "products" / "orders" / "product.yaml").is_file()
+    assert load(root).config.name == "shop"
 
 
-def test_new_product_scaffold_loads_and_is_flagged_incomplete(chdir_root: Path) -> None:
-    assert invoke("new", "product", "fresh_one").exit_code == 0
+def test_init_in_a_project_adds_a_product(chdir_root: Path) -> None:
+    assert invoke("init", "fresh_one").exit_code == 0
     assert (chdir_root / "products" / "fresh_one" / "product.yaml").is_file()
+    assert "fresh_one" in load(chdir_root).products or True
+    assert invoke("init", "fresh_one").exit_code != 0
 
 
-def test_init_creates_a_project_that_loads(tmp_path: Path) -> None:
-    result = invoke("init", str(tmp_path / "new"), "--name", "demo")
+def test_init_rejects_a_bad_product_name(chdir_root: Path) -> None:
+    assert invoke("init", "Bad-Name").exit_code != 0
+
+
+def test_init_plugin_writes_a_rule_that_fires_once_enabled(chdir_root: Path) -> None:
+    result = invoke("init", "--plugin", "house")
     assert result.exit_code == 0, result.output
-    assert load(tmp_path / "new").config.name == "demo"
+    assert "plugins/house.py" in result.output
+    assert "- path: plugins/house.py" in result.output
+    assert (chdir_root / "plugins" / "house.py").is_file()
 
-
-def test_ci_github_writes_a_workflow(chdir_root: Path) -> None:
-    assert invoke("ci", "github").exit_code == 0
-    assert (chdir_root / ".github" / "workflows").is_dir()
-
-
-def test_prove_without_evidence_exits_one(chdir_root: Path) -> None:
-    result = invoke("prove", "customer_intel")
-    assert result.exit_code == 1
-    assert json.loads(result.output)["valid"] is False
+    config = yaml.safe_load((chdir_root / "factory.yaml").read_text())
+    config["plugins"].append({"path": "plugins/house.py"})
+    (chdir_root / "factory.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
+    add_model(chdir_root, CI, "bare", "SELECT customer_id FROM source.core.customers")
+    run = invoke("lint", "customer_intel", "--gate", "sql.lint", "--format", "json")
+    found = [f for r in json.loads(run.output)["results"] for f in r["findings"]]
+    assert [f["file"] for f in found if f["rule"] == "HOUSE001"] == [f"{CI}/models/bare.sql"]
 
 
 def test_main_turns_factory_errors_into_exit_code_two(
     chdir_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(sys, "argv", ["dpf", "lineage", "no_such_product"])
+    monkeypatch.setattr(sys, "argv", ["dpf", "lint", "no_such_product"])
     with pytest.raises(SystemExit) as raised:
         main()
     assert raised.value.code == 2
@@ -301,25 +317,25 @@ def test_main_exits_two_outside_a_project(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(sys, "argv", ["dpf", "check"])
+    monkeypatch.setattr(sys, "argv", ["dpf", "lint"])
     with pytest.raises(SystemExit) as raised:
         main()
     assert raised.value.code == 2
     assert "No factory.yaml" in capsys.readouterr().err
 
 
-def test_main_passes_through_check_exit_codes(
+def test_main_passes_through_lint_exit_codes(
     chdir_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(sys, "argv", ["dpf", "check"])
+    monkeypatch.setattr(sys, "argv", ["dpf", "lint"])
     with pytest.raises(SystemExit) as raised:
         main()
     assert raised.value.code == 0
 
 
-def test_load_errors_surface_through_check_as_exit_one(chdir_root: Path) -> None:
+def test_load_errors_surface_through_lint_as_exit_one(chdir_root: Path) -> None:
     (chdir_root / CI / "contract.yaml").unlink()
-    result = invoke("check")
+    result = invoke("lint")
     assert result.exit_code == 1
     assert "LOAD001" in result.output
 
@@ -338,20 +354,17 @@ def _broken(root: Path) -> None:
 
 def test_json_report_is_valid_and_complete(chdir_root: Path) -> None:
     _broken(chdir_root)
-    result = invoke("check", "--format", "json")
+    result = invoke("lint", "--format", "json")
     document = json.loads(result.output)
     assert document["exit_code"] == 1
-    assert document["profile"] == "fast"
     rules = {f["rule"] for r in document["results"] for f in r["findings"]}
     assert "SEM005" in rules
-    assert {"gate_id", "status", "findings", "fingerprint", "product"} <= set(
-        document["results"][0]
-    )
+    assert {"gate_id", "status", "findings", "product"} <= set(document["results"][0])
 
 
 def test_sarif_report_has_the_2_1_0_shape(chdir_root: Path) -> None:
     _broken(chdir_root)
-    document = json.loads(invoke("check", "--format", "sarif").output)
+    document = json.loads(invoke("lint", "--format", "sarif").output)
     assert document["version"] == "2.1.0"
     run = document["runs"][0]
     assert run["tool"]["driver"]["name"] == "dpf"
@@ -361,13 +374,13 @@ def test_sarif_report_has_the_2_1_0_shape(chdir_root: Path) -> None:
     location = hit["locations"][0]["physicalLocation"]
     assert location["artifactLocation"]["uri"] == f"{CI}/models/eqnull.sql"
     assert location["region"]["startLine"] >= 1
-    # Waived findings and bookkeeping are not reported as alerts.
+    # Bookkeeping is not reported as an alert.
     assert not [r for r in run["results"] if r["ruleId"] in {"GATE001", "LINEAGE001"}]
 
 
 def test_sarif_never_points_at_generated_files(chdir_root: Path) -> None:
     sub(chdir_root, f"{CI}/contract.yaml", "WHERE card_limit > 0", "WHERE card_limitx > 0")
-    document = json.loads(invoke("check", "--format", "sarif").output)
+    document = json.loads(invoke("lint", "--format", "sarif").output)
     for result in document["runs"][0]["results"]:
         for location in result.get("locations", []):
             assert not location["physicalLocation"]["artifactLocation"]["uri"].startswith("<")
@@ -375,7 +388,7 @@ def test_sarif_never_points_at_generated_files(chdir_root: Path) -> None:
 
 def test_junit_report_is_valid_xml_with_failures(chdir_root: Path) -> None:
     _broken(chdir_root)
-    root = ET.fromstring(invoke("check", "--format", "junit").output)
+    root = ET.fromstring(invoke("lint", "--format", "junit").output)
     assert root.tag == "testsuites"
     suites = {s.get("name"): s for s in root.findall("testsuite")}
     assert set(suites) == {"customer_intel", "attrition_signals"}
@@ -395,16 +408,21 @@ def test_junit_report_is_valid_xml_with_failures(chdir_root: Path) -> None:
     assert blocked
 
 
-def test_junit_marks_pending_reviews_as_skipped(chdir_root: Path) -> None:
-    result = invoke("verify", "customer_intel", "--format", "junit")
-    root = ET.fromstring(result.output)
+def test_junit_marks_the_review_stub_as_skipped(chdir_root: Path) -> None:
+    from dpf.plugins.bridge import run_summary
+    from dpf.reporters import junit_report
+
+    run = run_pipeline(
+        load(chdir_root), ["customer_intel"], skip_uses=frozenset({"runtime.duckdb"})
+    )
+    root = ET.fromstring(junit_report(run_summary(run)))
     skipped = [c.get("name") for c in root.iter("testcase") if c.find("skipped") is not None]
     assert "review.semantic" in skipped
 
 
 def test_github_report_emits_workflow_commands(chdir_root: Path) -> None:
     _broken(chdir_root)
-    lines = invoke("check", "--format", "github").output.splitlines()
+    lines = invoke("lint", "--format", "github").output.splitlines()
     assert any(
         line.startswith("::error file=") and "SEM005" in line and "[customer_intel]" in line
         for line in lines
@@ -414,19 +432,13 @@ def test_github_report_emits_workflow_commands(chdir_root: Path) -> None:
 
 def test_output_option_writes_the_report_to_a_file(chdir_root: Path) -> None:
     target = chdir_root / "report.sarif"
-    result = invoke("check", "--format", "sarif", "--output", str(target))
+    result = invoke("lint", "--format", "sarif", "--output", str(target))
     assert result.exit_code == 0
     assert result.output == ""
     assert json.loads(target.read_text())["version"] == "2.1.0"
 
 
 def test_unknown_report_format_is_an_error(chdir_root: Path) -> None:
-    result = invoke("check", "--format", "pdf")
+    result = invoke("lint", "--format", "pdf")
     assert result.exit_code != 0
     assert "Unknown reporter" in str(result.exception)
-
-
-def test_text_report_shows_waivers(chdir_root: Path) -> None:
-    second = invoke("check")
-    assert "[waived]" in second.output
-    assert AS

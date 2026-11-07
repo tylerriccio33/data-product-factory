@@ -106,13 +106,6 @@ def _drop_use_case(document: dict) -> None:
     document["use_cases"] = document["use_cases"][:1]
 
 
-def _bump(version: str) -> Callable[[dict], None]:
-    def change(document: dict) -> None:
-        document["version"] = version
-
-    return change
-
-
 def _break_check(document: dict) -> None:
     check = outputs(document)["customer_profile"]["checks"][0]
     check["sql"] = check["sql"].replace("WHERE card_limit > 0", "WHERE nonexistent_col > 0")
@@ -258,6 +251,15 @@ CASES = [
         _replace(
             f"{CI}/models/transaction_rollup.sql", "direction = 'debit'", "directionx = 'debit'"
         ),
+    ),
+    Case(
+        "SQL010",
+        _replace(
+            f"{CI}/models/transaction_rollup.sql",
+            "max(event_at) AS last_txn_at\nFROM source.payments.transactions\n",
+            "max(t.event_atx) AS last_txn_at\nFROM source.payments.transactions AS t\n",
+        ),
+        note="table-qualified unknown column",
     ),
     Case(
         "SQL012",
@@ -513,7 +515,7 @@ CASES = [
         note="unnest",
     ),
     Case(
-        "LINEAGE001",
+        "LINEAGE003",
         _leak(
             "SELECT customer_id AS k, CAST(age_band AS VARCHAR) AS x "
             "FROM product.customer_intel.customer_profile",
@@ -523,8 +525,13 @@ CASES = [
     ),
     Case(
         "LINEAGE001",
-        lambda root: remove(root, f"{CI}/waivers.yaml"),
-        note="age-band-waiver-removed",
+        lambda root: sub(
+            root,
+            f"{CI}/contract.yaml",
+            "classification: pii\n    - name: tenure_days",
+            "classification: confidential\n    - name: tenure_days",
+        ),
+        note="age-band-downgraded",
     ),
     Case(
         "LINEAGE002",
@@ -594,7 +601,6 @@ CASES = [
             "SELECT customer_id, nope_col,",
         ),
     ),
-    Case("CONSUMER001", _product_yaml("customer_intel", _bump("2.0.0"))),
     Case(
         "CONSUMER002",
         _contract("customer_intel", _drop_column("customer_profile", "deposit_balance")),
@@ -678,7 +684,6 @@ def test_tamper_table_covers_every_required_rule() -> None:
         "DOC004",
         "DOC005",
         "DOC010",
-        "CONSUMER001",
         "CONSUMER002",
         "BANK001",
         "BANK002",

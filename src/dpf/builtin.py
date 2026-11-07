@@ -18,13 +18,11 @@ def register_builtins(registry: Registry) -> None:
         CodegenVerifyGate,
         ConsumersGate,
         ContractSchemaGate,
-        ContractSemverGate,
         DocExamplesGate,
         DocsCoverageGate,
         GrainProofGate,
         LineagePolicyGate,
         LintGate,
-        ReleaseImmutableGate,
         SlaBudgetGate,
     )
     from dpf.monitors import monitors_artifact
@@ -38,8 +36,6 @@ def register_builtins(registry: Registry) -> None:
         GrainProofGate,
         SlaBudgetGate,
         DocsCoverageGate,
-        ContractSemverGate,
-        ReleaseImmutableGate,
         ConsumersGate,
         DocExamplesGate,
         AgentReviewGate,

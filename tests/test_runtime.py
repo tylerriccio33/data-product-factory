@@ -335,7 +335,6 @@ def gate_run(root: Path, product: str = "customer_intel"):
     return run_pipeline(
         load(root),
         [product],
-        "full",
         only_gates={"codegen.verify", "runtime.duckdb"},
     )
 
@@ -360,29 +359,18 @@ def test_given_a_failing_check_when_the_gate_runs_then_it_fails_with_the_rule(ro
     assert any(f.rule == "RUNTIME004" for f in result.findings)
 
 
-def test_given_a_changed_fixture_when_the_gate_fingerprints_then_the_key_changes(
-    root: Path,
-) -> None:
-    before = next(r for r in gate_run(root).results if r.gate_id == "runtime.duckdb").fingerprint
-    edit_csv(root, "core/customers.csv", lambda rows: rows[1].update(state="OR"))
-    after = next(r for r in gate_run(root).results if r.gate_id == "runtime.duckdb").fingerprint
-    assert before
-    assert before != after
-
-
 def test_given_the_demo_when_listing_plugins_then_the_gate_and_rules_are_documented(
     chdir_root: Path,
 ) -> None:
     for rule in ("RUNTIME001", "RUNTIME002", "RUNTIME003", "RUNTIME004", "RUNTIME005"):
-        result = cli.invoke(app, ["explain", rule])
-        assert result.exit_code == 0, result.output
+        assert rule in load(chdir_root).registry.rule_docs
 
 
 # --- CLI -------------------------------------------------------------------------------------
 
 
-def test_given_good_fixtures_when_dpf_run_then_exit_zero_with_json(chdir_root: Path) -> None:
-    result = cli.invoke(app, ["run", "attrition_signals", "--json"])
+def test_given_good_fixtures_when_dpf_test_then_exit_zero_with_json(chdir_root: Path) -> None:
+    result = cli.invoke(app, ["test", "attrition_signals", "--json"])
     assert result.exit_code == 0, result.output
     document = json.loads(result.output)
     assert document["status"] == "published"
@@ -391,39 +379,55 @@ def test_given_good_fixtures_when_dpf_run_then_exit_zero_with_json(chdir_root: P
     assert all(p["published"] for p in document["products"])
 
 
-def test_given_a_failing_check_when_dpf_run_then_exit_four_and_no_publish(
+def test_given_a_failing_check_when_dpf_test_then_exit_four_and_no_publish(
     chdir_root: Path,
 ) -> None:
     _accepted_values(chdir_root)
-    result = cli.invoke(app, ["run", "customer_intel", "--json"])
+    result = cli.invoke(app, ["test", "customer_intel", "--json"])
     assert result.exit_code == 4, result.output
     document = json.loads(result.output)
     assert document["status"] == "blocked"
     assert document["products"][0]["published"] is False
-    text = cli.invoke(app, ["run", "customer_intel"])
+    text = cli.invoke(app, ["test", "customer_intel"])
     assert text.exit_code == 4
     assert "Not published" in text.output
     assert "RUNTIME004" in text.output
 
 
-def test_given_a_missing_fixture_when_dpf_run_then_exit_one(chdir_root: Path) -> None:
+def test_given_a_missing_fixture_when_dpf_test_then_exit_one(chdir_root: Path) -> None:
     (chdir_root / "fixtures/digital/sessions.csv").unlink()
-    result = cli.invoke(app, ["run", "customer_intel"])
+    result = cli.invoke(app, ["test", "customer_intel"])
     assert result.exit_code == 1
     assert "RUNTIME002" in result.output
 
 
-def test_given_an_unknown_product_when_dpf_run_then_usage_error(chdir_root: Path) -> None:
-    assert cli.invoke(app, ["run", "nope"]).exit_code != 0
+def test_given_no_product_when_dpf_test_then_every_product_runs(chdir_root: Path) -> None:
+    result = cli.invoke(app, ["test", "--json"])
+    assert result.exit_code == 0, result.output
+    assert [d["product"] for d in json.loads(result.output)] == [
+        "customer_intel",
+        "attrition_signals",
+    ]
 
 
-def test_given_no_duckdb_when_dpf_run_then_it_says_how_to_install(
+def test_given_a_failing_check_when_dpf_test_runs_every_product_then_exit_four(
+    chdir_root: Path,
+) -> None:
+    _accepted_values(chdir_root)
+    assert cli.invoke(app, ["test"]).exit_code == 4
+
+
+def test_given_an_unknown_product_when_dpf_test_then_usage_error(chdir_root: Path) -> None:
+    assert cli.invoke(app, ["test", "nope"]).exit_code != 0
+
+
+def test_given_no_duckdb_when_dpf_test_then_it_says_how_to_install(
     chdir_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setitem(sys.modules, "duckdb", None)
     from dpf.cli import main
 
-    monkeypatch.setattr(sys, "argv", ["dpf", "run", "customer_intel"])
+    monkeypatch.setattr(sys, "argv", ["dpf", "test", "customer_intel"])
     with pytest.raises(SystemExit) as exc:
         main()
     assert exc.value.code == 2
