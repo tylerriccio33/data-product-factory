@@ -129,7 +129,7 @@ class ContractColumn(Strict):
     type: str
     description: str = ""
     nullable: bool = True
-    classification: Literal["public", "internal", "confidential", "pii"] = "internal"
+    classification: Literal["public", "internal", "confidential", "pii", "restricted"] = "internal"
     checks: ColumnChecks = Field(default_factory=ColumnChecks)
 
 
@@ -254,5 +254,7 @@ class FactoryConfig(Strict):
     # When false, installed "dpf.plugins" entry points are ignored.
     entry_points: bool = True
     # Artifact generators to run for every product, on top of the core SQL bundle.
-    artifacts: list[str] = Field(default_factory=lambda: ["catalog", "docs"])
+    artifacts: list[str] = Field(
+        default_factory=lambda: ["catalog", "docs", "monitors", "pii_lineage"]
+    )
     pipeline: PipelineConfig | None = None

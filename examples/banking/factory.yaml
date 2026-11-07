@@ -23,7 +23,7 @@ plugins:
     options: {money_suffixes: [_balance, _amount, _limit]}
 
 # Adds pii-masking views to every bundle, next to the built-in catalog and docs.
-artifacts: [catalog, docs, masked_views]
+artifacts: [catalog, docs, monitors, pii_lineage, masked_views]
 
 pipeline:
   profiles:

@@ -13,11 +13,12 @@ from sqlglot import exp
 from sqlglot.optimizer.scope import Scope, build_scope
 
 from dpf.errors import FactoryError
+from dpf.pii import CLASSIFICATION_RANK as _RANK
+from dpf.pii import TAG_CLASSIFICATION
 from dpf.project import Product, Project
 from dpf.sql.analysis import ColumnRef, ModelAnalysis, ProjectAnalysis
 
 UNKNOWN_TYPE = "UNKNOWN"
-_RANK = {"public": 0, "internal": 1, "confidential": 2, "pii": 3}
 
 
 def _is_passthrough(model: ModelAnalysis, column: str) -> bool:
@@ -62,8 +63,10 @@ def _inherited(project: Project, refs: set[ColumnRef], passthrough: bool) -> tup
             column = table.column(ref.column) if table else None
             if column:
                 descriptions.append(column.description)
-                if "pii" in column.tags:
-                    classification = "pii"
+                for tag in column.tags:
+                    inherited = TAG_CLASSIFICATION.get(tag)
+                    if inherited and _RANK[inherited] > _RANK[classification]:
+                        classification = inherited
         elif parts[0] == "product" and len(parts) == 3 and parts[1] in project.products:
             output = project.products[parts[1]].contract.outputs.get(parts[2])
             column = output.column(ref.column) if output else None

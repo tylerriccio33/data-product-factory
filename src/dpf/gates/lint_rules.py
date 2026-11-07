@@ -519,9 +519,36 @@ RULE_DOCS = [
         "known key. A join on anything else may fan out rows.",
         "Aggregate before joining, or add a primary_key to the source catalog.",
     ),
-    RuleDoc("LINEAGE001", "A pii source column reaches an output not classified as pii"),
+    RuleDoc(
+        "LINEAGE001",
+        "A tagged source column reaches an output classified less sensitive than its tag",
+        "Lineage follows renames, CASTs, hashes, CASE, concatenation, aggregates, subqueries, "
+        "CTEs, UNION branches, UNNEST, sibling models, and consumed products. A source tagged "
+        "pii needs classification pii (or restricted) on every output column that is computed "
+        "from it, including one that only uses it in a CASE condition.",
+        "Set the contract classification to the tag, stop selecting the column, or record a "
+        "waiver with the data owner's reason (see `dpf lineage PRODUCT --pii`).",
+    ),
     RuleDoc("LINEAGE002", "A column with a forbidden tag reaches an output"),
-    RuleDoc("LINEAGE003", "A product weakens a classification from its upstream product"),
+    RuleDoc(
+        "LINEAGE003",
+        "A product weakens a pii or restricted classification from its upstream product",
+    ),
+    RuleDoc(
+        "LINEAGE004",
+        "A tagged source column only shapes which rows exist (WHERE, JOIN, GROUP BY, HAVING)",
+        "The column never appears in an output's value, so this is a warning, not an error. "
+        "Row counts and groupings can still reveal it, for example a filter on one person.",
+        "Confirm the output cannot be used to infer the column, or classify the output at "
+        "least as sensitive as the tag. A waiver for LINEAGE004 records the decision.",
+    ),
+    RuleDoc(
+        "MON001",
+        "A contract SLA or source freshness promise has no generated monitor",
+        "Each output's freshness SLA and each consumed source with a freshness_sla must have a "
+        "monitor in monitors.json. The monitors artifact is on by default.",
+        "Add `monitors` to `artifacts` in factory.yaml.",
+    ),
     RuleDoc("SLA001", "The freshness SLA is shorter than the build schedule"),
     RuleDoc(
         "SLA002",

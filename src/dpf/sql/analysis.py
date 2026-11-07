@@ -66,6 +66,8 @@ class ModelAnalysis:
     columns: list[str] = field(default_factory=list)
     # Output column -> direct upstream columns, stopping at the sibling model boundary.
     lineage: dict[str, set[ColumnRef]] = field(default_factory=dict)
+    # Columns that only shape which rows exist or how they group, for every output column.
+    row_influence: set[ColumnRef] = field(default_factory=set)
     # Output column -> canonical Trino type, or None when it can't be proven statically.
     types: dict[str, str | None] = field(default_factory=dict)
     # Column sets provably unique in this model's output.
@@ -155,18 +157,30 @@ def _fqn(table: exp.Table) -> str:
     return ".".join(p for p in (table.catalog, table.db, table.name) if p)
 
 
-def _projection_sources(scope: Scope, name: str) -> set[ColumnRef]:
+def _output_names(scope: Scope) -> list[str]:
+    expression = scope.expression
+    return list(expression.named_selects) if isinstance(expression, exp.Query) else []
+
+
+def _projection_sources(scope: Scope, indexes: list[int] | None) -> set[ColumnRef]:
+    """Columns feeding output position(s) of a scope. Set operations match by position, since a
+    UNION takes its names from the first branch only. None means the whole scope: a table
+    function such as UNNEST has no projections to pick from."""
     expression = scope.expression
     if isinstance(expression, exp.SetOperation):
         return {
-            ref for union in scope.set_operation_scopes for ref in _projection_sources(union, name)
+            ref
+            for branch in scope.set_operation_scopes
+            for ref in _projection_sources(branch, indexes)
         }
-    found: set[ColumnRef] = set()
-    if isinstance(expression, exp.Select):
-        for projection in expression.selects:
-            if projection.alias_or_name == name:
-                found |= _expression_sources(scope, projection)
-    return found
+    if isinstance(expression, exp.Select) and indexes is not None:
+        found: set[ColumnRef] = set()
+        selects = expression.selects
+        for index in indexes:
+            if index < len(selects):
+                found |= _expression_sources(scope, selects[index])
+        return found
+    return _expression_sources(scope, expression)
 
 
 def _expression_sources(scope: Scope, expression: exp.Expr) -> set[ColumnRef]:
@@ -182,7 +196,9 @@ def _expression_sources(scope: Scope, expression: exp.Expr) -> set[ColumnRef]:
         if isinstance(source, exp.Table):
             found.add(ColumnRef(_fqn(source), column.name))
         elif isinstance(source, Scope):
-            found |= _projection_sources(source, column.name)
+            names = _output_names(source)
+            indexes = [i for i, n in enumerate(names) if n == column.name]
+            found |= _projection_sources(source, indexes if names else None)
     return found
 
 
@@ -190,7 +206,39 @@ def column_lineage(qualified: exp.Query) -> dict[str, set[ColumnRef]]:
     root = build_scope(qualified)
     if root is None:
         return {}
-    return {name: _projection_sources(root, name) for name in qualified.named_selects}
+    result: dict[str, set[ColumnRef]] = {}
+    for index, name in enumerate(qualified.named_selects):
+        result.setdefault(name, set()).update(_projection_sources(root, [index]))
+    return result
+
+
+def _row_refs(scope: Scope, seen: set[int]) -> set[ColumnRef]:
+    if id(scope) in seen:
+        return set()
+    seen.add(id(scope))
+    found: set[ColumnRef] = set()
+    expression = scope.expression
+    if isinstance(expression, exp.Select):
+        nodes: list[exp.Expr | None] = [
+            expression.args.get(key) for key in ("where", "group", "having", "qualify", "order")
+        ]
+        for join in expression.args.get("joins") or []:
+            nodes.append(join.args.get("on"))
+        for node in nodes:
+            if node is not None:
+                found |= _expression_sources(scope, node)
+    children = [s for s in scope.sources.values() if isinstance(s, Scope)]
+    for child in [*children, *scope.set_operation_scopes]:
+        found |= _row_refs(child, seen)
+    return found
+
+
+def row_lineage(qualified: exp.Query) -> set[ColumnRef]:
+    """Columns that decide which rows exist or how they group (WHERE, JOIN ON, GROUP BY, HAVING,
+    QUALIFY, ORDER BY) without feeding any output column's value. They shape every output column
+    of the model, so this is one set per model."""
+    root = build_scope(qualified)
+    return _row_refs(root, set()) if root is not None else set()
 
 
 def schema_for(project: Project, product: Product, include_self: bool = False) -> dict[str, Any]:
@@ -418,6 +466,7 @@ def analyze_product(project: Project, product: Product) -> ProductAnalysis:
         analysis.qualified = qualified
         analysis.columns = list(qualified.named_selects)
         analysis.lineage = column_lineage(qualified)
+        analysis.row_influence = row_lineage(qualified)
         schema["model"][product.name][name] = dict.fromkeys(analysis.columns, PLACEHOLDER_TYPE)
         analysis.types = infer_output_types(qualified, type_lookup)
         analysis.keys = derive_keys(qualified, key_lookup)

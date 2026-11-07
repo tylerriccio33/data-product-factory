@@ -137,6 +137,8 @@ Physical names come from the catalog (`physical: lake.core.customers`) and the e
 | `02_build.sql` | Contract-typed `CREATE OR REPLACE TABLE` and `INSERT ... SELECT` for each model, writing to staging and intermediate schemas. |
 | `03_checks.sql` | Audits generated from the contract: row count, grain uniqueness, not-null, accepted values, ranges, references, freshness, custom checks. Each statement returns violating rows. A `-- @check {json}` line precedes each one. |
 | `04_publish.sql` | Promotes staging to the published schema, adds table and column comments, drops staging. |
+| `monitors.sql`, `monitors.json` | SLA monitors from the contract: Trino queries (one row, alert when `breached`) and a tool-neutral list with id, product, output, query, threshold, severity, owner, schedule. |
+| `pii_lineage.json` | Every sensitive output column, the tagged source columns behind it, the path through models and products, direct or indirect, and any waiver. |
 | `manifest.json` | Product, version, env, generator version, input hash, and a SHA-256 of every other file. |
 | `catalog.json` | Machine-readable description of the product: outputs, columns, lineage, consumers. |
 | `README.md` | Human-readable summary generated from the product. |
@@ -156,7 +158,7 @@ rows), then 04. The factory does not run any of them and does not enforce that o
 | `dpf compile [PRODUCTS] [--env E] [--check] [--json]` | Write bundles. `--check` verifies existing bundles instead. |
 | `dpf contract sync PRODUCT [--output MODEL]... [--write]` | Generate `contract.yaml` from the SQL. |
 | `dpf contract diff PRODUCT [--json]` | Compare the contract with the latest earlier release and show the required bump. |
-| `dpf lineage PRODUCT [OUTPUT[.COLUMN]] [--json]` | Column-level lineage to source tables and upstream products. |
+| `dpf lineage PRODUCT [OUTPUT[.COLUMN]] [--json] [--pii]` | Column-level lineage to source tables and upstream products. `--pii` shows where tagged source columns went and how they are classified. |
 | `dpf graph [--json]` | Products in build order. |
 | `dpf catalog show [CATALOG[.TABLE]] [--json]` | List source tables or show one table's columns. |
 | `dpf explain RULE` | Summary and fix for a rule ID. |
