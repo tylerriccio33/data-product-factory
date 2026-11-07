@@ -1,0 +1,33 @@
+# Modeled, batch: the core banking system of record, loaded nightly.
+tables:
+  customers:
+    physical: lake.core.customers
+    description: One row per retail banking customer.
+    primary_key: [customer_id]
+    freshness_sla: 24h
+    columns:
+      - {name: customer_id, type: VARCHAR, nullable: false, description: "Stable bank-wide customer identifier."}
+      - {name: full_name, type: VARCHAR, tags: [pii], description: "Customer legal name."}
+      - {name: email, type: VARCHAR, tags: [pii], description: "Primary contact email."}
+      - {name: ssn, type: VARCHAR, tags: [restricted], description: "Social security number."}
+      - {name: date_of_birth, type: DATE, tags: [pii], description: "Customer date of birth."}
+      - {name: state, type: VARCHAR, description: "Two-letter US state of the home address."}
+      - {name: segment, type: VARCHAR, description: "Marketing segment: mass, affluent, or private."}
+      - {name: kyc_status, type: VARCHAR, description: "Know-your-customer state: verified, pending, or failed."}
+      - {name: onboarded_at, type: "TIMESTAMP(6)", nullable: false, description: "When the customer relationship began."}
+      - {name: closed_at, type: "TIMESTAMP(6)", description: "When the relationship ended, if it has."}
+  accounts:
+    physical: lake.core.accounts
+    description: One row per deposit, card, or loan account.
+    primary_key: [account_id]
+    freshness_sla: 24h
+    columns:
+      - {name: account_id, type: VARCHAR, nullable: false, description: "Unique account identifier."}
+      - {name: account_number, type: VARCHAR, tags: [restricted], description: "Full account number."}
+      - {name: customer_id, type: VARCHAR, nullable: false, description: "Owning customer."}
+      - {name: product_type, type: VARCHAR, nullable: false, description: "checking, savings, credit_card, mortgage, or personal_loan."}
+      - {name: status, type: VARCHAR, nullable: false, description: "open, dormant, or closed."}
+      - {name: opened_at, type: "TIMESTAMP(6)", nullable: false, description: "When the account opened."}
+      - {name: closed_at, type: "TIMESTAMP(6)", description: "When the account closed, if it has."}
+      - {name: current_balance, type: "DECIMAL(18,2)", nullable: false, description: "Ledger balance. Positive means owed to the customer on deposits and by the customer on credit."}
+      - {name: credit_limit, type: "DECIMAL(18,2)", description: "Limit on credit cards, NULL for everything else."}

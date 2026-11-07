@@ -1,0 +1,79 @@
+name: consumer-bank
+catalogs:
+  core: {adapter: yaml, path: catalogs/core.yaml}
+  payments: {adapter: yaml, path: catalogs/payments.yaml}
+  digital: {adapter: yaml, path: catalogs/digital.yaml}
+  servicing: {adapter: yaml, path: catalogs/servicing.yaml}
+
+environments:
+  ci:
+    catalog: lake_ci
+    source_catalogs: {lake: lake_ci}
+    as_of: "2025-06-01T00:00:00"
+  dev:
+    catalog: lake_dev
+    schema_prefix: dev_
+    source_catalogs: {lake: lake_dev}
+  prod:
+    catalog: lake
+    require_release: true
+
+plugins:
+  - path: plugins/bank_policy.py
+    options: {money_suffixes: [_balance, _amount, _limit]}
+
+# Adds pii-masking views to every bundle, next to the built-in catalog and docs.
+artifacts: [catalog, docs, masked_views]
+
+pipeline:
+  profiles:
+    fast: [static, policy]
+    full: [static, policy, review]
+  stages:
+    - name: static
+      gates:
+        - uses: sql.lint
+        - uses: contract.schema
+          needs: [sql.lint]
+        - uses: codegen.verify
+          needs: [contract.schema]
+        - uses: lineage.policy
+          needs: [sql.lint]
+          with: {forbidden_tags: [restricted]}
+        - uses: grain.proof
+          needs: [sql.lint]
+        - uses: sla.budget
+        - uses: docs.coverage
+          with: {min_use_cases: 2}
+        - uses: docs.examples
+          needs: [sql.lint]
+        - uses: contract.semver
+        - uses: contract.immutable
+        - uses: contract.consumers
+    - name: policy
+      gates:
+        # A gate from a local plugin.
+        - uses: bank.money_is_decimal
+        # Any external tool in any language, here reading the dpf JSON protocol over stdin.
+        - uses: command
+          id: bank.owner_directory
+          with:
+            run: [python3, tools/check_owner.py]
+            format: dpf
+            deterministic: true
+            inputs: [tools/check_owner.py]
+    - name: review
+      gates:
+        - uses: review.agent
+          id: review.semantic
+          with: {rubric: semantic}
+        - uses: review.agent
+          id: review.adversarial
+          needs: [review.semantic]
+          with: {rubric: adversarial}
+        # A rubric from the plugin, and only for products tagged as model inputs.
+        - uses: review.agent
+          id: review.fair_lending
+          needs: [review.adversarial]
+          tags: [model-input]
+          with: {rubric: fair_lending}

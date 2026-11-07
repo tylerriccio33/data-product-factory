@@ -1,0 +1,15 @@
+# Unmodeled: a raw export from the case system, where every field is an untyped string.
+# The factory forces this through a typed stg_ model before anything can build on it.
+tables:
+  raw_cases:
+    modeled: false
+    physical: lake.servicing_raw.cases
+    description: Raw customer service cases, as exported.
+    freshness_sla: 24h
+    columns:
+      - {name: case_ref, type: VARCHAR, description: "Case number."}
+      - {name: cust_ref, type: VARCHAR, description: "Customer identifier as typed by the agent. May be blank."}
+      - {name: opened_ts, type: VARCHAR, description: "Timestamp as text."}
+      - {name: topic, type: VARCHAR, description: "Free-form topic."}
+      - {name: is_complaint, type: VARCHAR, description: "Y or N."}
+      - {name: notes, type: VARCHAR, tags: [restricted], description: "Free text that may hold sensitive details."}

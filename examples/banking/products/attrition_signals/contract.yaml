@@ -1,0 +1,71 @@
+outputs:
+  attrition_features:
+    description: One row per active customer with explainable attrition warning signs and a rule-based
+      band.
+    grain:
+    - customer_id
+    columns:
+    - name: customer_id
+      type: VARCHAR
+      description: Stable bank-wide customer identifier.
+      nullable: false
+      classification: internal
+      checks:
+        references: product.customer_intel.customer_profile.customer_id
+    - name: deposit_balance
+      type: DECIMAL(18, 2)
+      description: Total balance across non-closed checking and savings accounts.
+      nullable: true
+      classification: internal
+    - name: days_since_last_txn
+      type: INTEGER
+      description: Days since the last posted transaction seen in the 90-day window. NULL if none.
+      nullable: true
+      classification: internal
+    - name: days_since_last_session
+      type: INTEGER
+      description: Days since the last digital session seen in the 30-day window. NULL if none.
+      nullable: true
+      classification: internal
+    - name: is_transaction_dormant
+      type: BOOLEAN
+      description: True when there was no posted transaction in the last 45 days.
+      nullable: false
+      classification: internal
+    - name: is_digitally_inactive
+      type: BOOLEAN
+      description: True when there were no digital sessions in the last 30 days.
+      nullable: false
+      classification: internal
+    - name: has_repeat_complaints
+      type: BOOLEAN
+      description: True with two or more complaints in the last 180 days.
+      nullable: false
+      classification: internal
+    - name: is_net_outflow
+      type: BOOLEAN
+      description: True when 90-day spend exceeds 90-day inflow.
+      nullable: false
+      classification: internal
+    - name: warning_sign_count
+      type: INTEGER
+      description: How many of the four warning signs are true, from zero to four.
+      nullable: false
+      classification: internal
+      checks:
+        range:
+          min: 0
+          max: 4
+    - name: attrition_band
+      type: VARCHAR
+      description: high with three or more warning signs, medium with one or two, otherwise low.
+      nullable: false
+      classification: internal
+      checks:
+        accepted_values:
+        - low
+        - medium
+        - high
+sla:
+  freshness: 54h
+  schedule: 1d

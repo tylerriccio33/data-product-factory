@@ -1,0 +1,19 @@
+name: attrition_signals
+version: 1.0.0
+owner: retention-analytics@examplebank.test
+domain: consumer-banking
+description: >-
+  Behavioral signals that a customer is disengaging from the bank, built on top of customer_intel
+  so that every retention workflow shares the same definitions.
+tags: [customer, model-input]
+use_cases:
+  - name: Retention outreach
+    consumer: Retention campaigns
+    description: Prioritize outreach to high-value customers showing several warning signs.
+  - name: Attrition model features
+    consumer: Data science
+    description: Curated, documented inputs for attrition propensity models.
+consumes:
+  sources: []
+  products:
+    - {product: customer_intel, major: 1}

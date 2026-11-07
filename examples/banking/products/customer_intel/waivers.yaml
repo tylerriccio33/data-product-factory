@@ -1,0 +1,5 @@
+- rule: LINEAGE001
+  match: customer_profile.age_band
+  reason: A coarse age band is not identifying. Privacy approved publishing it as confidential.
+  owner: privacy-office@examplebank.test
+  expires: 2030-01-01

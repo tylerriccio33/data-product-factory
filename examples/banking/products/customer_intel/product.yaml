@@ -1,0 +1,26 @@
+name: customer_intel
+version: 1.0.0
+owner: customer-data@examplebank.test
+domain: consumer-banking
+description: >-
+  The bank's shared understanding of each retail customer: who they are, what they hold,
+  how they transact, how they engage digitally, and how servicing is going.
+tags: [customer, tier-1]
+use_cases:
+  - name: Next best product
+    consumer: Marketing analytics
+    description: Find customers holding a checking account but no card, savings, or loan.
+  - name: Relationship manager briefing
+    consumer: Branch and private banking
+    description: A one-row summary of a customer before a conversation.
+  - name: Attrition modeling
+    consumer: attrition_signals data product
+    description: The feature base for detecting disengaging customers.
+consumes:
+  sources:
+    - core.customers
+    - core.accounts
+    - payments.transactions
+    - digital.sessions
+    - servicing.raw_cases
+  products: []

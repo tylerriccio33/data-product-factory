@@ -1,0 +1,48 @@
+[project]
+name = "data-product-factory"
+version = "0.1.0"
+description = "An agent-first factory for building, proving, and releasing data products on SQL engines"
+readme = "README.md"
+authors = [{ name = "Tyler Riccio", email = "tylerriccio8@gmail.com" }]
+requires-python = ">=3.13"
+dependencies = [
+    "pydantic>=2.14.3",
+    "pyyaml>=6.0.3",
+    "sqlglot>=30.30.0",
+    "typer>=0.28.0",
+]
+
+[project.scripts]
+dpf = "dpf.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.12.2,<0.13.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "dpf"
+
+[dependency-groups]
+dev = [
+    "pyrefly>=1.4.1",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.4",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+extend-exclude = ["examples/ecommerce/.dpf", "examples/ecommerce/target"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "C4", "RUF", "PT", "PTH", "RET"]
+ignore = ["B008"]
+
+[tool.pyrefly]
+project-includes = ["src", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+markers = ["slow: exercises real data builds across the whole pipeline"]

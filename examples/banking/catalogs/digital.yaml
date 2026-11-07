@@ -1,0 +1,15 @@
+# Modeled, stream: mobile and web banking sessions.
+tables:
+  sessions:
+    kind: stream
+    physical: lake.digital.sessions
+    description: One row per authenticated session.
+    primary_key: [session_id]
+    freshness_sla: 1h
+    stream: {event_time: started_at, allowed_lateness: 2h}
+    columns:
+      - {name: session_id, type: VARCHAR, nullable: false, description: "Unique session identifier."}
+      - {name: customer_id, type: VARCHAR, nullable: false, description: "The authenticated customer."}
+      - {name: started_at, type: "TIMESTAMP(6)", nullable: false, description: "When the session began."}
+      - {name: platform, type: VARCHAR, description: "ios, android, or web."}
+      - {name: duration_seconds, type: INTEGER, description: "Session length in seconds."}

@@ -1,0 +1,19 @@
+# Modeled, stream: posted card and ACH activity, landed continuously into Iceberg.
+tables:
+  transactions:
+    kind: stream
+    physical: lake.payments.transactions
+    description: One row per transaction event.
+    primary_key: [transaction_id]
+    freshness_sla: 15m
+    stream: {event_time: event_at, allowed_lateness: 1h}
+    columns:
+      - {name: transaction_id, type: VARCHAR, nullable: false, description: "Unique transaction identifier."}
+      - {name: account_id, type: VARCHAR, nullable: false, description: "Account the transaction posted to."}
+      - {name: customer_id, type: VARCHAR, nullable: false, description: "Customer who owns the account."}
+      - {name: event_at, type: "TIMESTAMP(6)", nullable: false, description: "When the transaction happened."}
+      - {name: amount, type: "DECIMAL(18,2)", nullable: false, description: "Always positive. Direction is a separate column."}
+      - {name: direction, type: VARCHAR, nullable: false, description: "debit (money out) or credit (money in)."}
+      - {name: channel, type: VARCHAR, nullable: false, description: "card, ach, wire, atm, or zelle."}
+      - {name: merchant_category, type: VARCHAR, description: "Card network category code description."}
+      - {name: status, type: VARCHAR, nullable: false, description: "pending, posted, or reversed."}

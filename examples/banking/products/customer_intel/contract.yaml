@@ -1,0 +1,172 @@
+outputs:
+  customer_profile:
+    description: One row per customer with an open relationship, combining identity, holdings, activity,
+      engagement, and servicing.
+    grain:
+    - customer_id
+    columns:
+    - name: customer_id
+      type: VARCHAR
+      description: Stable bank-wide customer identifier.
+      nullable: false
+      classification: internal
+      checks:
+        references: source.core.customers.customer_id
+    - name: full_name
+      type: VARCHAR
+      description: Customer legal name.
+      nullable: true
+      classification: pii
+    - name: email
+      type: VARCHAR
+      description: Primary contact email.
+      nullable: true
+      classification: pii
+    - name: state
+      type: VARCHAR
+      description: Two-letter US state of the home address.
+      nullable: true
+      classification: internal
+    - name: segment
+      type: VARCHAR
+      description: 'Marketing segment: mass, affluent, or private.'
+      nullable: true
+      classification: internal
+      checks:
+        accepted_values:
+        - mass
+        - affluent
+        - private
+    - name: age_band
+      type: VARCHAR
+      description: Coarse age bucket as of the logical clock. Confidential, and never for credit decisions.
+      nullable: true
+      classification: confidential
+    - name: tenure_days
+      type: INTEGER
+      description: Days between onboarding and the logical clock.
+      nullable: false
+      classification: internal
+    - name: open_account_count
+      type: BIGINT
+      description: Accounts of any product type that are not closed. Zero if none.
+      nullable: false
+      classification: internal
+    - name: deposit_balance
+      type: DECIMAL(18, 2)
+      description: Total balance across non-closed checking and savings accounts.
+      nullable: false
+      classification: internal
+    - name: loan_balance
+      type: DECIMAL(18, 2)
+      description: Total owed across non-closed mortgages and personal loans.
+      nullable: true
+      classification: internal
+    - name: card_balance
+      type: DECIMAL(18, 2)
+      description: Total owed across non-closed credit cards.
+      nullable: true
+      classification: internal
+    - name: card_limit
+      type: DECIMAL(18, 2)
+      description: Total credit limit across non-closed credit cards. Zero with no card.
+      nullable: true
+      classification: internal
+    - name: card_utilization
+      type: DOUBLE
+      description: card_balance divided by card_limit. NULL when the customer has no limit.
+      nullable: true
+      classification: internal
+      checks:
+        range:
+          min: 0
+    - name: txn_count_90d
+      type: BIGINT
+      description: Posted transactions in the 90 days before the logical clock.
+      nullable: false
+      classification: internal
+      checks:
+        range:
+          min: 0
+    - name: spend_90d_amount
+      type: DECIMAL(18, 2)
+      description: Total posted debits in the 90 days before the logical clock.
+      nullable: true
+      classification: internal
+    - name: inflow_90d_amount
+      type: DECIMAL(18, 2)
+      description: Total posted credits in the 90 days before the logical clock.
+      nullable: true
+      classification: internal
+    - name: last_txn_at
+      type: TIMESTAMP(6)
+      description: Most recent posted transaction within the 90-day window, or NULL.
+      nullable: true
+      classification: internal
+    - name: session_count_30d
+      type: BIGINT
+      description: Authenticated digital sessions in the 30 days before the logical clock.
+      nullable: false
+      classification: internal
+    - name: last_session_at
+      type: TIMESTAMP(6)
+      description: Most recent digital session within the 30-day window, or NULL.
+      nullable: true
+      classification: internal
+    - name: complaint_count_180d
+      type: BIGINT
+      description: Attributed complaints opened in the 180 days before the logical clock.
+      nullable: false
+      classification: internal
+    table:
+      partitioning:
+      - bucket(customer_id, 32)
+    checks:
+    - name: credit_within_limit_sanity
+      description: Warn when a customer carries a card balance far above their limit.
+      severity: warning
+      sql: SELECT customer_id FROM customer_profile WHERE card_limit > 0 AND card_balance > card_limit
+        * 2
+  product_holdings:
+    description: One row per customer and product type held in a non-closed account.
+    grain:
+    - customer_id
+    - product_type
+    columns:
+    - name: customer_id
+      type: VARCHAR
+      description: Owning customer.
+      nullable: false
+      classification: internal
+      checks:
+        references: customer_profile.customer_id
+    - name: product_type
+      type: VARCHAR
+      description: checking, savings, credit_card, mortgage, or personal_loan.
+      nullable: false
+      classification: internal
+      checks:
+        accepted_values:
+        - checking
+        - savings
+        - credit_card
+        - mortgage
+        - personal_loan
+    - name: account_count
+      type: BIGINT
+      description: Non-closed accounts of this product type held by the customer.
+      nullable: true
+      classification: internal
+    - name: total_balance
+      type: DECIMAL(18, 2)
+      description: Total balance across those accounts, with the sign from the source ledger.
+      nullable: true
+      classification: internal
+    - name: first_opened_at
+      type: TIMESTAMP(6)
+      description: When the earliest of those accounts was opened.
+      nullable: true
+      classification: internal
+sla:
+  freshness: 30h
+  schedule: 6h
