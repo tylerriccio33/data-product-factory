@@ -7,6 +7,7 @@ a check blocked publishing.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Annotated
@@ -95,7 +96,8 @@ def init(
         directory = scaffold.new_product(cwd / "products", name)
         typer.echo(f"Created factory project {cwd.name!r} in {cwd}")
     typer.echo(f"Created {directory}")
-    typer.echo(f"Edit {directory.name}/models/{name}.sql, then run `dpf done` to see what is left.")
+    model = os.path.relpath(directory / "models" / f"{name}.sql", cwd)
+    typer.echo(f"Edit {model}, then run `dpf done` to see what is left.")
 
 
 @app.command()

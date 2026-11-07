@@ -729,3 +729,20 @@ def test_given_the_template_when_initialized_then_a_first_model_and_output_exist
     contract = yaml.safe_load((tmp_path / "products/orders/contract.yaml").read_text())
     assert list(contract["outputs"]) == ["orders"]
     assert AS
+
+
+def test_given_init_when_run_in_a_project_or_subdirectory_then_the_printed_path_exists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    first = invoke("init", "orders").output
+    assert (tmp_path / "products/orders/models/orders.sql").is_file()
+    assert "Edit products/orders/models/orders.sql," in first
+    second = invoke("init", "returns").output
+    assert "Edit products/returns/models/returns.sql," in second
+    (tmp_path / "sub").mkdir()
+    monkeypatch.chdir(tmp_path / "sub")
+    third = invoke("init", "refunds").output
+    printed = next(line for line in third.splitlines() if line.startswith("Edit "))
+    path = printed.removeprefix("Edit ").split(",")[0]
+    assert (tmp_path / "sub" / path).is_file()
