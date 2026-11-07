@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict
 from dpf.errors import FactoryError
 from dpf.findings import Finding, GateKind, GateOutcome, Severity, Status
 from dpf.hashing import hash_file
-from dpf.plugins.api import Gate, GateContext
+from dpf.plugins.api import CoreGateContext, Gate
 from dpf.review import (
     Rubric,
     build_packet,
@@ -29,17 +29,17 @@ class AgentReviewGate(Gate):
     kind = GateKind.AGENTIC
     Config = ReviewConfig
 
-    def extra_inputs(self, ctx: GateContext) -> object:
+    def extra_inputs(self, ctx: CoreGateContext) -> object:
         path = verdict_path(ctx.product, ctx.config.rubric)
         return hash_file(path) if path.is_file() else None
 
-    def _prior(self, ctx: GateContext) -> list[str]:
+    def _prior(self, ctx: CoreGateContext) -> list[str]:
         from dpf.pipeline import effective_pipeline
 
         steps = review_steps(ctx.project, effective_pipeline(ctx.project))
         return steps[: steps.index(ctx.config.rubric)] if ctx.config.rubric in steps else []
 
-    def run(self, ctx: GateContext) -> GateOutcome:
+    def run(self, ctx: CoreGateContext) -> GateOutcome:
         rubric: Rubric = ctx.project.registry.rubric(ctx.config.rubric)
         product = ctx.product
         rel = verdict_path(product, rubric.id).relative_to(ctx.project.root).as_posix()
@@ -98,7 +98,7 @@ class AgentReviewGate(Gate):
             },
         )
 
-    def _structure(self, ctx: GateContext, rubric: Rubric, verdict, rel: str) -> list[Finding]:
+    def _structure(self, ctx: CoreGateContext, rubric: Rubric, verdict, rel: str) -> list[Finding]:
         findings: list[Finding] = []
         answers = {c.id: c for c in verdict.criteria}
         for criterion in rubric.criteria:
@@ -126,7 +126,9 @@ class AgentReviewGate(Gate):
                 )
         return findings
 
-    def _independence(self, ctx: GateContext, rubric: Rubric, verdict, rel: str) -> list[Finding]:
+    def _independence(
+        self, ctx: CoreGateContext, rubric: Rubric, verdict, rel: str
+    ) -> list[Finding]:
         findings: list[Finding] = []
         for step in rubric.independent_of:
             path = verdict_path(ctx.product, step)

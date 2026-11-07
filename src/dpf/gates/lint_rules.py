@@ -8,7 +8,7 @@ from sqlglot import exp
 from sqlglot.optimizer.scope import Scope, traverse_scope
 
 from dpf.findings import Finding, Severity
-from dpf.plugins.api import LintContext, RuleDoc
+from dpf.plugins.api import CoreLintContext, RuleDoc
 from dpf.plugins.registry import Registry
 from dpf.sql.analysis import (
     cte_names,
@@ -24,7 +24,7 @@ VOLATILE_NODES = (exp.CurrentTimestamp, exp.CurrentDate, exp.CurrentTime, exp.Ra
 VOLATILE_NAMES = {"now", "random", "rand", "uuid", "localtimestamp", "localtime"}
 
 
-def _finding(ctx: LintContext, rule: str, message: str, node=None, hint=None, severity=None):
+def _finding(ctx: CoreLintContext, rule: str, message: str, node=None, hint=None, severity=None):
     return Finding(
         rule=rule,
         severity=severity or Severity.ERROR,
@@ -35,7 +35,7 @@ def _finding(ctx: LintContext, rule: str, message: str, node=None, hint=None, se
     )
 
 
-def references(ctx: LintContext) -> Iterator[Finding]:
+def references(ctx: CoreLintContext) -> Iterator[Finding]:
     assert ctx.model.ast is not None
     spec = ctx.product.spec.consumes
     declared_sources = set(spec.sources)
@@ -90,7 +90,7 @@ def references(ctx: LintContext) -> Iterator[Finding]:
                 )
 
 
-def table_functions(ctx: LintContext) -> Iterator[Finding]:
+def table_functions(ctx: CoreLintContext) -> Iterator[Finding]:
     assert ctx.model.ast is not None
     for table in ctx.model.ast.find_all(exp.Table):
         if is_table_function(table):
@@ -103,7 +103,7 @@ def table_functions(ctx: LintContext) -> Iterator[Finding]:
             )
 
 
-def volatile_functions(ctx: LintContext) -> Iterator[Finding]:
+def volatile_functions(ctx: CoreLintContext) -> Iterator[Finding]:
     assert ctx.model.ast is not None
     for node in ctx.model.ast.walk():
         name = node.name.lower() if isinstance(node, exp.Anonymous) else ""
@@ -117,7 +117,7 @@ def volatile_functions(ctx: LintContext) -> Iterator[Finding]:
             )
 
 
-def select_star(ctx: LintContext) -> Iterator[Finding]:
+def select_star(ctx: CoreLintContext) -> Iterator[Finding]:
     ast = ctx.model.ast
     if ctx.model.model.name not in ctx.product.contract.outputs or ast is None:
         return
@@ -131,7 +131,7 @@ def select_star(ctx: LintContext) -> Iterator[Finding]:
         )
 
 
-def order_sensitive(ctx: LintContext) -> Iterator[Finding]:
+def order_sensitive(ctx: CoreLintContext) -> Iterator[Finding]:
     assert ctx.model.ast is not None
     for window in ctx.model.ast.find_all(exp.Window):
         if isinstance(window.this, exp.RowNumber) and not window.args.get("order"):
@@ -153,7 +153,7 @@ def order_sensitive(ctx: LintContext) -> Iterator[Finding]:
             )
 
 
-def unmodeled_needs_cast(ctx: LintContext) -> Iterator[Finding]:
+def unmodeled_needs_cast(ctx: CoreLintContext) -> Iterator[Finding]:
     ast = ctx.model.ast
     if ast is None:
         return
@@ -188,13 +188,13 @@ def unmodeled_needs_cast(ctx: LintContext) -> Iterator[Finding]:
                 )
 
 
-def cte_shadowing(ctx: LintContext) -> Iterator[Finding]:
+def cte_shadowing(ctx: CoreLintContext) -> Iterator[Finding]:
     assert ctx.model.ast is not None
     for name in sorted(cte_names(ctx.model.ast) & set(ctx.product.models)):
         yield _finding(ctx, "SQL014", f"CTE {name!r} shadows a sibling model of the same name")
 
 
-def risky_joins(ctx: LintContext) -> Iterator[Finding]:
+def risky_joins(ctx: CoreLintContext) -> Iterator[Finding]:
     assert ctx.model.ast is not None
     for join in ctx.model.ast.find_all(exp.Join):
         kind = (join.kind or "").upper()
@@ -213,7 +213,7 @@ def risky_joins(ctx: LintContext) -> Iterator[Finding]:
             )
 
 
-def _select_scopes(ctx: LintContext) -> Iterator[tuple[Scope, exp.Select]]:
+def _select_scopes(ctx: CoreLintContext) -> Iterator[tuple[Scope, exp.Select]]:
     if ctx.model.qualified is None:
         return
     for scope in traverse_scope(ctx.model.qualified):
@@ -221,7 +221,7 @@ def _select_scopes(ctx: LintContext) -> Iterator[tuple[Scope, exp.Select]]:
             yield scope, scope.expression
 
 
-def where_cancels_left_join(ctx: LintContext) -> Iterator[Finding]:
+def where_cancels_left_join(ctx: CoreLintContext) -> Iterator[Finding]:
     for _, select in _select_scopes(ctx):
         where = select.args.get("where")
         if where is None:
@@ -247,7 +247,7 @@ def where_cancels_left_join(ctx: LintContext) -> Iterator[Finding]:
             )
 
 
-def not_in_nullable(ctx: LintContext) -> Iterator[Finding]:
+def not_in_nullable(ctx: CoreLintContext) -> Iterator[Finding]:
     if ctx.model.qualified is None:
         return
     for node in ctx.model.qualified.find_all(exp.Not):
@@ -271,7 +271,7 @@ def not_in_nullable(ctx: LintContext) -> Iterator[Finding]:
             )
 
 
-def join_key_types(ctx: LintContext) -> Iterator[Finding]:
+def join_key_types(ctx: CoreLintContext) -> Iterator[Finding]:
     tables = table_types_for(ctx.project, ctx.analysis.models)
     for scope, select in _select_scopes(ctx):
         for join in select.args.get("joins") or []:
@@ -292,7 +292,7 @@ def join_key_types(ctx: LintContext) -> Iterator[Finding]:
                     )
 
 
-def fanout_aggregates(ctx: LintContext) -> Iterator[Finding]:
+def fanout_aggregates(ctx: CoreLintContext) -> Iterator[Finding]:
     """A chasm trap: SUM(a.x) after a join that repeats each row of a."""
     keys = table_keys_for(ctx.project, ctx.analysis.models)
     for scope, select in _select_scopes(ctx):
@@ -344,7 +344,7 @@ def fanout_aggregates(ctx: LintContext) -> Iterator[Finding]:
                     )
 
 
-def null_comparison(ctx: LintContext) -> Iterator[Finding]:
+def null_comparison(ctx: CoreLintContext) -> Iterator[Finding]:
     assert ctx.model.ast is not None
     for node in ctx.model.ast.find_all(exp.EQ, exp.NEQ):
         if isinstance(node.left, exp.Null) or isinstance(node.right, exp.Null):
@@ -357,7 +357,7 @@ def null_comparison(ctx: LintContext) -> Iterator[Finding]:
             )
 
 
-def integer_division(ctx: LintContext) -> Iterator[Finding]:
+def integer_division(ctx: CoreLintContext) -> Iterator[Finding]:
     tables = table_types_for(ctx.project, ctx.analysis.models)
     for scope, select in _select_scopes(ctx):
         for division in select.find_all(exp.Div):
@@ -373,7 +373,7 @@ def integer_division(ctx: LintContext) -> Iterator[Finding]:
                 )
 
 
-def temporal_string_compare(ctx: LintContext) -> Iterator[Finding]:
+def temporal_string_compare(ctx: CoreLintContext) -> Iterator[Finding]:
     tables = table_types_for(ctx.project, ctx.analysis.models)
     for scope, select in _select_scopes(ctx):
         for node in select.find_all(exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE):
@@ -394,7 +394,7 @@ def temporal_string_compare(ctx: LintContext) -> Iterator[Finding]:
                     )
 
 
-def ungrouped_columns(ctx: LintContext) -> Iterator[Finding]:
+def ungrouped_columns(ctx: CoreLintContext) -> Iterator[Finding]:
     for _, select in _select_scopes(ctx):
         group = select.args.get("group")
         if group is None or group.args.get("all"):

@@ -17,8 +17,9 @@ from dpf.errors import ConfigError
 from dpf.findings import Finding, GateKind, GateOutcome, GateResult, Severity, Status
 from dpf.hashing import digest
 from dpf.models import GateConfig, PipelineConfig, StageConfig
-from dpf.plugins.api import Gate, GateContext, InputScope, PipelineEvent
-from dpf.plugins.views import RunSummary, gate_context, run_summary
+from dpf.plugins.api import CoreGateContext, Gate, InputScope, PipelineEvent
+from dpf.plugins.bridge import gate_context, run_summary
+from dpf.plugins.views import RunSummary
 from dpf.project import Product, Project
 from dpf.sql.analysis import ProductAnalysis, ProjectAnalysis
 
@@ -129,18 +130,18 @@ def toolchain() -> dict[str, str]:
     return {"dpf": __version__, "sqlglot": sqlglot.__version__}
 
 
-def scope_identity(ctx: GateContext, scope: InputScope) -> dict[str, str]:
+def scope_identity(ctx: CoreGateContext, scope: InputScope) -> dict[str, str]:
     if scope is InputScope.PROJECT:
         return {"project": ctx.project.project_hash()}
     return {"closure": ctx.project.closure_hash(ctx.product.name)}
 
 
-def _visible_to(gate: Gate, ctx: GateContext) -> Any:
+def _visible_to(gate: Gate, ctx: CoreGateContext) -> Any:
     """Built-in gates get the factory's own context. Plugin gates get the frozen public view."""
     return ctx if type(gate).__module__.startswith("dpf.") else gate_context(ctx)
 
 
-def fingerprint(planned: PlannedGate, ctx: GateContext) -> str:
+def fingerprint(planned: PlannedGate, ctx: CoreGateContext) -> str:
     """Everything a gate's answer depends on. Evidence records it so `dpf prove` sees drift."""
     gate = planned.gate
     return digest(
@@ -238,8 +239,8 @@ def _context(
     project_analysis: ProjectAnalysis,
     planned: PlannedGate,
     env: str,
-) -> GateContext:
-    return GateContext(
+) -> CoreGateContext:
+    return CoreGateContext(
         project=project,
         product=product,
         analysis=analysis,
@@ -250,7 +251,7 @@ def _context(
     )
 
 
-def _run_gate(planned: PlannedGate, ctx: GateContext) -> tuple[GateResult, GateOutcome]:
+def _run_gate(planned: PlannedGate, ctx: CoreGateContext) -> tuple[GateResult, GateOutcome]:
     gate = planned.gate
     started = time.perf_counter()
     key = ""

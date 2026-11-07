@@ -467,18 +467,28 @@ def test_the_registry_a_plugin_receives_only_exposes_add_methods() -> None:
 def test_public_views_are_immutable(root: Path) -> None:
     from dataclasses import FrozenInstanceError
 
-    from dpf.plugins.views import product_info
+    from dpf.plugins.bridge import project_info
 
     project = load(root)
-    info = product_info(project, ProjectAnalysis(project).of("customer_intel"))
+    info = project_info(project, ProjectAnalysis(project))
+    product = info.product("customer_intel")
     with pytest.raises(FrozenInstanceError):
-        info.name = "x"  # type: ignore[misc]
+        product.name = "x"  # type: ignore[misc]
+    with pytest.raises(FrozenInstanceError):
+        info.root = Path("/")  # type: ignore[misc]
     with pytest.raises(TypeError):
-        info.outputs["x"] = None  # type: ignore[index]
-    assert isinstance(info.tags, tuple)
-    column = next(iter(info.outputs.values())).columns[0]
+        product.outputs["x"] = None  # type: ignore[index]
+    assert isinstance(product.tags, tuple)
+    column = next(iter(product.outputs.values())).columns[0]
     with pytest.raises(FrozenInstanceError):
         column.type = "x"  # type: ignore[misc]
+    model = next(iter(product.models.values()))
+    assert model.ast is not model.ast, "each access is a private copy"
+    model.ast.replace(None)  # type: ignore[union-attr]
+    assert model.ast is not None
+    report = product.pii_report()
+    report.clear()
+    assert product.pii_report()
 
 
 def test_plugin_gates_get_the_public_context_without_internals(root: Path) -> None:
@@ -488,7 +498,8 @@ DPF_API_VERSION = 1
 class Probe(Gate):
     id = "test.probe"
     def run(self, ctx):
-        if hasattr(ctx, "project") or hasattr(ctx, "analysis"):
+        leaks = [hasattr(ctx, "analysis"), hasattr(ctx.project, "registry")]
+        if any(leaks):
             return [ctx.finding("PRB001", "internals leaked")]
         return [ctx.finding("PRB002", ctx.product.name + " " + ctx.product.version,
                             Severity.INFO)]
@@ -569,7 +580,7 @@ def register(registry, options):
     message = run.warnings[0].message
     assert "hook exploded" in message
     assert "plugins/hooks.py" in message
-    from dpf.plugins.views import run_summary
+    from dpf.plugins.bridge import run_summary
     from dpf.reporters import text_report
 
     assert "HOOK001" in text_report(run_summary(run))

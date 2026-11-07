@@ -8,7 +8,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 
 from dpf.findings import Finding, GateOutcome
-from dpf.plugins.api import Gate, GateContext, RuleDoc
+from dpf.plugins.api import CoreGateContext, Gate, RuleDoc
 from dpf.runtime import RuntimeUnavailableError, create_engine
 from dpf.runtime.duckdb_engine import duckdb_version
 from dpf.runtime.fixtures import fixtures_hash
@@ -25,14 +25,14 @@ class DuckDbRuntimeGate(Gate):
     summary = "Run setup, build, and every check on DuckDB with fixtures; publish only if clean"
     Config = RuntimeConfig
 
-    def extra_inputs(self, ctx: GateContext) -> object:
+    def extra_inputs(self, ctx: CoreGateContext) -> object:
         return {
             "fixtures": fixtures_hash(ctx.project, ctx.project.closure_sources(ctx.product.name)),
             "duckdb": duckdb_version(),
             "fixtures_dir": ctx.project.config.fixtures_dir,
         }
 
-    def run(self, ctx: GateContext) -> GateOutcome | Iterator[Finding]:
+    def run(self, ctx: CoreGateContext) -> GateOutcome | Iterator[Finding]:
         try:
             engine = create_engine(ctx.config.engine)
         except RuntimeUnavailableError as exc:

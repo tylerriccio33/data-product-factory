@@ -15,7 +15,7 @@ from dpf.codegen import compile_product as _compile
 from dpf.codegen import render_bundle as _render
 from dpf.findings import Finding, GateKind, GateOutcome, Severity
 from dpf.hashing import digest, hash_file
-from dpf.plugins.api import Gate, GateContext
+from dpf.plugins.api import CoreGateContext, Gate
 
 
 class CommandConfig(BaseModel):
@@ -57,12 +57,12 @@ class CommandGate(Gate):
     kind = GateKind.EXTERNAL
     Config = CommandConfig
 
-    def extra_inputs(self, ctx: GateContext) -> object:
+    def extra_inputs(self, ctx: CoreGateContext) -> object:
         return digest(
             {path: hash_file(ctx.project.root / path) for path in sorted(ctx.config.inputs)}
         )
 
-    def _payload(self, ctx: GateContext) -> dict[str, Any]:
+    def _payload(self, ctx: CoreGateContext) -> dict[str, Any]:
         lineage = {
             output: {
                 column: sorted(str(ref) for ref in refs)
@@ -80,7 +80,7 @@ class CommandGate(Gate):
             "lineage": lineage,
         }
 
-    def run(self, ctx: GateContext) -> GateOutcome | Iterable[Finding]:
+    def run(self, ctx: CoreGateContext) -> GateOutcome | Iterable[Finding]:
         config: CommandConfig = ctx.config
         name = ctx.product.name
         compiled = _compile(ctx.project, ctx.project_analysis, name, ctx.env)
