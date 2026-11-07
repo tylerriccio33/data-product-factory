@@ -110,7 +110,10 @@ def test_continue_on_failure_lets_the_next_stage_run(root: Path) -> None:
 
 def test_allow_failure_downgrades_errors_to_warnings(root: Path) -> None:
     add_model(
-        root, CI, "eqnull", "SELECT customer_id FROM source.core.customers WHERE closed_at = NULL"
+        root,
+        CI,
+        "eqnull",
+        "SELECT customer_id\nFROM source.core.customers\nWHERE closed_at = NULL\n",
     )
     yaml_edit(
         root,
@@ -245,7 +248,10 @@ def test_without_the_override_the_same_warning_passes(root: Path) -> None:
 
 def test_severity_override_can_demote_an_error(root: Path) -> None:
     add_model(
-        root, CI, "eqnull", "SELECT customer_id FROM source.core.customers WHERE closed_at = NULL"
+        root,
+        CI,
+        "eqnull",
+        "SELECT customer_id\nFROM source.core.customers\nWHERE closed_at = NULL\n",
     )
     yaml_edit(
         root,
@@ -259,7 +265,10 @@ def test_severity_override_can_demote_an_error(root: Path) -> None:
 
 def test_severity_changes_apply_without_rerunning_the_gate(root: Path) -> None:
     add_model(
-        root, CI, "eqnull", "SELECT customer_id FROM source.core.customers WHERE closed_at = NULL"
+        root,
+        CI,
+        "eqnull",
+        "SELECT customer_id\nFROM source.core.customers\nWHERE closed_at = NULL\n",
     )
     project = load(root)
     assert run_pipeline(project, profile="fast").exit_code == 1
@@ -284,7 +293,10 @@ def test_exit_code_is_three_when_only_reviews_are_pending(root: Path) -> None:
 
 def test_a_failure_outranks_pending_reviews(root: Path) -> None:
     add_model(
-        root, CI, "eqnull", "SELECT customer_id FROM source.core.customers WHERE closed_at = NULL"
+        root,
+        CI,
+        "eqnull",
+        "SELECT customer_id\nFROM source.core.customers\nWHERE closed_at = NULL\n",
     )
     assert run_pipeline(load(root), profile="full", use_cache=False).exit_code == 1
 

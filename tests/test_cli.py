@@ -26,7 +26,7 @@ def test_check_passes_on_the_demo(chdir_root: Path) -> None:
 
 
 def test_check_exits_one_on_findings_and_prints_the_fix(chdir_root: Path) -> None:
-    sub(chdir_root, f"{CI}/models/case_rollup.sql", "COUNT(*)", "COUNT(*) / 2")
+    sub(chdir_root, f"{CI}/models/case_rollup.sql", "count(*)", "count(*) / 2")
     add_model(
         chdir_root, CI, "eqnull", "SELECT 1 AS x FROM source.core.customers WHERE closed_at = NULL"
     )
@@ -101,7 +101,7 @@ def test_compile_check_fails_when_a_bundle_file_was_edited(chdir_root: Path) -> 
 
 def test_compile_check_fails_when_the_product_changed_since_compiling(chdir_root: Path) -> None:
     invoke("compile")
-    sub(chdir_root, f"{CI}/models/case_rollup.sql", "COUNT(*)", "COUNT(*) ")
+    sub(chdir_root, f"{CI}/models/case_rollup.sql", "count(*)", "count(*) ")
     sub(
         chdir_root,
         f"{CI}/models/case_rollup.sql",
@@ -155,8 +155,8 @@ def test_contract_sync_shows_a_diff_and_write_applies_it(chdir_root: Path) -> No
     sub(
         chdir_root,
         f"{CI}/models/product_holdings.sql",
-        "  CAST(COUNT(*) AS BIGINT) AS account_count,\n",
-        "  CAST(COUNT(*) AS BIGINT) AS account_count,\n"
+        "  cast(count(*) AS BIGINT) AS account_count,\n",
+        "  cast(count(*) AS BIGINT) AS account_count,\n"
         "  CAST(MAX(opened_at) AS TIMESTAMP(6)) AS last_opened_at,\n",
     )
     diff = invoke("contract", "sync", "customer_intel")
@@ -328,7 +328,12 @@ def test_load_errors_surface_through_check_as_exit_one(chdir_root: Path) -> None
 
 
 def _broken(root: Path) -> None:
-    add_model(root, CI, "eqnull", "SELECT 1 AS x FROM source.core.customers WHERE closed_at = NULL")
+    add_model(
+        root,
+        CI,
+        "eqnull",
+        "SELECT 1 AS x\nFROM source.core.customers\nWHERE closed_at = NULL\n",
+    )
 
 
 def test_json_report_is_valid_and_complete(chdir_root: Path) -> None:

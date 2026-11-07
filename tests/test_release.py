@@ -98,7 +98,7 @@ def test_semver001_when_a_breaking_change_gets_a_minor_bump(released: Path) -> N
     sub(
         released,
         f"{CI}/models/product_holdings.sql",
-        "  CAST(COUNT(*) AS BIGINT) AS account_count,\n",
+        "  cast(count(*) AS BIGINT) AS account_count,\n",
         "",
     )
     sub(released, f"{CI}/product.yaml", "version: 1.0.0", "version: 1.1.0")
@@ -148,8 +148,8 @@ def test_semver003_when_a_released_version_changes_in_place(released: Path) -> N
     sub(
         released,
         f"{CI}/models/case_rollup.sql",
-        "COUNT(*) AS complaint_count_180d",
-        "COUNT(*) AS complaint_count_180d -- edited",
+        "count(*) AS complaint_count_180d",
+        "count(*) AS complaint_count_180d -- edited",
     )
     run = fast(released, products=["customer_intel"])
     assert findings_of(run, "SEMVER003")

@@ -286,6 +286,26 @@ def graph(as_json: AsJson = False) -> None:
 
 
 @app.command()
+def fmt(products: Products = None) -> None:
+    """Autofix sqlfluff style findings (sql.fluff) in the authored model files."""
+    from dpf.gates.fluff import FluffConfig, build_config, fix_sql
+
+    project = load_project()
+    config = build_config(project.root, FluffConfig())
+    changed = 0
+    for name in products or sorted(project.products):
+        if name not in project.products:
+            raise FactoryError(f"Unknown product {name!r}")
+        for model in project.products[name].models.values():
+            fixed = fix_sql(config, model.sql, model.path)
+            if fixed != model.sql:
+                (project.root / model.path).write_text(fixed)
+                typer.echo(f"formatted {model.path}")
+                changed += 1
+    typer.echo(f"{changed} file(s) changed. Run `dpf check` to see what remains.")
+
+
+@app.command()
 def explain(rule: str) -> None:
     """Explain a finding's rule and how to fix it."""
     project = load_project()

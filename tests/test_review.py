@@ -64,7 +64,7 @@ def test_full_chain_of_valid_verdicts_passes_every_review(root: Path) -> None:
 
 def test_stale_verdict_is_pending_with_review002(root: Path, project: Project) -> None:
     write_verdict(project, "customer_intel", "semantic")
-    sub(root, f"{CI}/models/case_rollup.sql", "COUNT(*) AS", "COUNT(*)  AS")
+    sub(root, f"{CI}/models/case_rollup.sql", "count(*) AS", "count(*)  AS")
     gate = semantic(root)
     assert gate.status is Status.PENDING
     assert [f.rule for f in gate.findings] == ["REVIEW002"]

@@ -45,6 +45,7 @@ def default_pipeline() -> PipelineConfig:
                     gate("contract.immutable"),
                     gate("contract.consumers"),
                     gate("docs.examples", needs=["sql.lint"]),
+                    gate("sql.fluff"),
                 ],
             ),
             StageConfig(
