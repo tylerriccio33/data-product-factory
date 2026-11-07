@@ -8,6 +8,7 @@ SELECT
   cast(sum(current_balance) AS DECIMAL(18, 2)) AS total_balance,
   cast(min(opened_at) AS TIMESTAMP(6)) AS first_opened_at
 FROM source.core.accounts
-WHERE status <> 'closed'
+WHERE
+  status <> 'closed'
   AND customer_id IN (SELECT customer_id FROM customer_profile)
 GROUP BY customer_id, product_type
