@@ -10,8 +10,14 @@ from dpf.project import Product, Project
 from dpf.sql.analysis import ProductAnalysis
 
 
-def catalog_entry(project: Project, analysis: ProductAnalysis, product: Product) -> dict[str, Any]:
+def catalog_entry(
+    project: Project,
+    analysis: ProductAnalysis,
+    product: Product,
+    sensitive: dict[tuple[str, str], list[str]] | None = None,
+) -> dict[str, Any]:
     outputs: dict[str, Any] = {}
+    sensitive = sensitive or {}
     for name, output in sorted(product.contract.outputs.items()):
         lineage = analysis.lineage.get(name, {})
         outputs[name] = {
@@ -25,6 +31,11 @@ def catalog_entry(project: Project, analysis: ProductAnalysis, product: Product)
                     "classification": column.classification,
                     "description": column.description,
                     "lineage": sorted(str(ref) for ref in lineage.get(column.name, set())),
+                    **(
+                        {"sensitive_sources": sensitive[name, column.name]}
+                        if (name, column.name) in sensitive
+                        else {}
+                    ),
                 }
                 for column in output.columns
             ],
@@ -51,9 +62,27 @@ def catalog_entry(project: Project, analysis: ProductAnalysis, product: Product)
     }
 
 
+def pii_lineage_artifact(ctx: ArtifactContext) -> dict[str, str]:
+    """Where each sensitive source column went, and how each output column was classified."""
+    from dpf.pii import pii_report
+
+    report = pii_report(ctx.project, ctx.project_analysis, ctx.compiled.product)
+    return {"pii_lineage.json": json.dumps(report, indent=2, sort_keys=True) + "\n"}
+
+
 def catalog_artifact(ctx: ArtifactContext) -> dict[str, str]:
+    from dpf.pii import pii_report
+
     product = ctx.compiled.product
-    entry = catalog_entry(ctx.project, ctx.project_analysis.of(product.name), product)
+    report = pii_report(ctx.project, ctx.project_analysis, product)
+    sensitive = {
+        (c["output"], c["column"]): sorted(
+            f"{s['source']} ({s['tag']}, {s['influence']})" for s in c["sources"]
+        )
+        for c in report["columns"]
+        if c["sources"]
+    }
+    entry = catalog_entry(ctx.project, ctx.project_analysis.of(product.name), product, sensitive)
     return {"catalog.json": json.dumps(entry, indent=2, sort_keys=True) + "\n"}
 
 

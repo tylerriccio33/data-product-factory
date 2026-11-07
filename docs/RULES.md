@@ -71,9 +71,11 @@ in `factory.yaml`; see [PLUGINS.md](PLUGINS.md).
 | CONTRACT006 | contract.schema | A non-nullable column comes unprotected from the outer side of a join | Wrap it in COALESCE, or mark it nullable. |
 | CONTRACT007 | contract.schema | A custom check does not bind against the outputs |  |
 | GRAIN001 | grain.proof | The contract's grain could not be proven from the SQL | Aggregate before joining, or add a primary_key to the source catalog. |
-| LINEAGE001 | lineage.policy | A pii source column reaches an output not classified as pii |  |
+| LINEAGE001 | lineage.policy | A tagged source column reaches an output classified less sensitive than its tag | Set the classification to the tag, stop selecting the column, or waive with a reason. |
 | LINEAGE002 | lineage.policy | A column with a forbidden tag reaches an output |  |
-| LINEAGE003 | lineage.policy | A product weakens a classification from its upstream product |  |
+| LINEAGE003 | lineage.policy | A product weakens a pii or restricted classification from its upstream product |  |
+| LINEAGE004 | lineage.policy | A tagged source column only shapes rows (WHERE, JOIN, GROUP BY, HAVING): a warning | Confirm nothing can be inferred, or classify the output; a waiver records the decision. |
+| MON001 | codegen.verify | A contract SLA or source freshness promise has no generated monitor | Add `monitors` to `artifacts` in factory.yaml. |
 | SLA001 | sla.budget | The freshness SLA is shorter than the build schedule |  |
 | SLA002 | sla.budget | The freshness SLA cannot be met given its inputs |  |
 | SLA003 | sla.budget | An input declares no freshness SLA, so the budget is unprovable |  |
@@ -114,3 +116,39 @@ in `factory.yaml`; see [PLUGINS.md](PLUGINS.md).
 | RUNTIME007 | runtime.duckdb | A product was not run because an upstream product did not publish | Fix the upstream product first. |
 | WAIVER001 | pipeline (waiver audit) | A waiver has expired |  |
 | WAIVER002 | pipeline (waiver audit) | A waiver no longer matches any finding |  |
+
+## Sensitivity propagation (lineage.policy)
+
+Source columns are tagged in the catalog (`tags: [pii]`, `tags: [restricted]`). The gate traces every
+published column back to source columns, through sibling models and consumed products, and
+requires the contract `classification` to be at least as sensitive as the tag (`pii` for a `pii`
+tag, `restricted` for a `restricted` tag; the order is public, internal, confidential, pii,
+restricted). Tags listed in the gate's `forbidden_tags` may not reach any output at all.
+
+- **Direct** influence is a tagged column anywhere in the output's projection expression. A CASE
+  condition counts as direct on purpose: a bucket or boolean of a tagged value still discloses
+  something about it (`age_band` from `date_of_birth`). Violations are errors (`LINEAGE001`).
+  A downgrade is accepted only by a waiver with an owner and reason; waivers do not carry across
+  products, so a consumer that republishes a waived column needs its own.
+- **Indirect** influence is a tagged column that only decides which rows exist or how they group
+  (WHERE, JOIN ON, GROUP BY, HAVING, QUALIFY, ORDER BY). It is a warning (`LINEAGE004`), applied to
+  every column of the affected model, because the value never leaves the source.
+
+`dpf lineage PRODUCT --pii` prints the same analysis, and `pii_lineage.json` in each bundle lists
+every sensitive output column with its source columns, tag, path, influence, and waiver.
+
+Known blind spots, which no test claims to cover: conditional leakage through an indirect path
+that is effectively an oracle (for example one output row per person selected with a WHERE on a
+tagged column), custom check SQL in contracts (not traced), values reaching an output through a
+user-defined function the factory cannot see into (arguments are counted, the function body is
+not), `SELECT *` is rejected earlier by `SQL009`, and a downstream product's classification is only
+as good as the upstream tags: untagged source columns are never flagged. Columns of unmodeled
+sources (`modeled: false`) are traced like any other source.
+
+## SLA monitors (monitors artifact)
+
+The `monitors` artifact (on by default) writes `monitors.sql` and `monitors.json` into every bundle:
+one freshness monitor per output (from `"<table>$snapshots"` `committed_at`) and one per consumed
+source with a `freshness_sla` (stream sources by their declared event time, batch sources by
+snapshot commit time). Each query returns one row with `breached`. `MON001` fires when the
+contract or a consumed source promises freshness that no generated monitor covers.

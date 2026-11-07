@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Iterator
 from datetime import timedelta
@@ -23,6 +24,7 @@ from dpf.contract_sync import UNKNOWN_TYPE
 from dpf.contracts import Bump, actual_bump, diff_contracts
 from dpf.findings import Finding, GateOutcome, Severity
 from dpf.models import parse_semver
+from dpf.monitors import MONITORS_JSON, SNAPSHOTS_SUFFIX, expected_monitor_ids
 from dpf.plugins.api import Gate, GateContext, InputScope
 from dpf.sql.analysis import (
     DIALECT,
@@ -68,6 +70,7 @@ class LintGate(Gate):
 class CodegenVerifyGate(Gate):
     id = "codegen.verify"
     summary = "The bundle is reproducible, valid Trino, stays in its footprint, and is complete"
+    version = "2"
 
     def run(self, ctx: GateContext) -> Iterator[Finding]:
         name = ctx.product.name
@@ -93,6 +96,19 @@ class CodegenVerifyGate(Gate):
             for statement in split_script(first[path])
         ]
         statements.extend((SQL_FILES[2], sql) for _, sql in parse_checks(first[SQL_FILES[2]]))
+        present: set[str] = set()
+        if MONITORS_JSON in first:
+            for monitor in json.loads(first[MONITORS_JSON])["monitors"]:
+                present.add(monitor["id"])
+                statements.append((MONITORS_JSON, monitor["query"]))
+        for expected in expected_monitor_ids(ctx.project, ctx.product):
+            if expected not in present:
+                yield ctx.finding(
+                    "MON001",
+                    f"No generated SLA monitor {expected}",
+                    file=f"{ctx.product.rel_dir}/contract.yaml",
+                    hint="Add `monitors` to `artifacts` in factory.yaml.",
+                )
         for path, statement in statements:
             label = f"<generated>/{path}"
             try:
@@ -106,7 +122,8 @@ class CodegenVerifyGate(Gate):
                 continue
             cte = cte_names(ast)
             for table in ast.find_all(exp.Table):
-                parts = (table.catalog, table.db, table.name)
+                # Iceberg metadata tables ("t$snapshots") live inside their table's footprint.
+                parts = (table.catalog, table.db, table.name.removesuffix(SNAPSHOTS_SUFFIX))
                 if not table.catalog and table.name in cte:
                     continue
                 if parts not in allowed and (table.catalog, table.db) not in allowed:
@@ -304,55 +321,21 @@ class LineagePolicyConfig(BaseModel):
 
 class LineagePolicyGate(Gate):
     id = "lineage.policy"
+    version = "2"
     summary = "Column-level lineage proves sensitive data is classified, or never published"
     Config = LineagePolicyConfig
 
     def run(self, ctx: GateContext) -> Iterator[Finding]:
-        forbidden = set(ctx.config.forbidden_tags)
+        from dpf.pii import violations
+
         contract_file = f"{ctx.product.rel_dir}/contract.yaml"
-        for name, output in sorted(ctx.product.contract.outputs.items()):
-            lineage = ctx.analysis.lineage.get(name, {})
-            for column in output.columns:
-                label = f"{name}.{column.name}"
-                for ref in sorted(lineage.get(column.name, set())):
-                    parts = ref.table.split(".")
-                    if parts[0] == "source" and len(parts) == 3:
-                        table = ctx.project.source_table(f"{parts[1]}.{parts[2]}")
-                        source_column = table.column(ref.column) if table else None
-                        tags = set(source_column.tags) if source_column else set()
-                        for tag in sorted(tags & forbidden):
-                            yield ctx.finding(
-                                "LINEAGE002",
-                                f"{label} is derived from {ref}, tagged {tag!r}, which may not "
-                                "reach any data product",
-                                file=contract_file,
-                                hint="Remove the column. If there's a real need, take it to "
-                                "the data's owner.",
-                            )
-                        if "pii" in tags and column.classification != "pii":
-                            yield ctx.finding(
-                                "LINEAGE001",
-                                f"{label} is derived from pii column {ref} but classified "
-                                f"{column.classification!r}",
-                                file=contract_file,
-                                hint="Set classification: pii, or stop selecting the column.",
-                            )
-                    elif parts[0] == "product" and len(parts) == 3:
-                        upstream = ctx.project.products.get(parts[1])
-                        spec = upstream.contract.outputs.get(parts[2]) if upstream else None
-                        source_column = spec.column(ref.column) if spec else None
-                        if (
-                            source_column
-                            and source_column.classification == "pii"
-                            and column.classification != "pii"
-                        ):
-                            yield ctx.finding(
-                                "LINEAGE003",
-                                f"{label} is derived from pii column {ref} but classified "
-                                f"{column.classification!r}",
-                                file=contract_file,
-                                hint="Set classification: pii, or stop selecting the column.",
-                            )
+        for problem in violations(
+            ctx.project, ctx.project_analysis, ctx.product, set(ctx.config.forbidden_tags)
+        ):
+            severity = Severity.WARNING if problem.warning else Severity.ERROR
+            yield ctx.finding(
+                problem.rule, problem.message, severity, file=contract_file, hint=problem.hint
+            )
 
 
 class GrainProofGate(Gate):

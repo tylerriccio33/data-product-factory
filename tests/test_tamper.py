@@ -152,6 +152,48 @@ LOAN_AS_DOUBLE = _replace(
 )
 
 
+def _leak(sql: str, directory: str = CI, classification: str = "internal") -> Tamper:
+    """Add a published output `leak` (key k, value x) that is declared as non-sensitive."""
+
+    def declare(document: dict) -> None:
+        outputs(document)["leak"] = {
+            "description": "A deliberately mis-classified output used to test lineage.",
+            "grain": ["k"],
+            "columns": [
+                {
+                    "name": "k",
+                    "type": "VARCHAR",
+                    "description": "The customer identifier for this row.",
+                    "nullable": False,
+                    "classification": "internal",
+                },
+                {
+                    "name": "x",
+                    "type": "VARCHAR",
+                    "description": "A value derived from a tagged column.",
+                    "classification": classification,
+                },
+            ],
+        }
+
+    def apply(root: Path) -> None:
+        add_model(root, directory, "leak", sql)
+        yaml_edit(root, f"{directory}/contract.yaml", declare)
+
+    return apply
+
+
+CUSTOMERS = "source.core.customers"
+
+
+def _factory(change: Callable[[dict], None]) -> Tamper:
+    return lambda root: yaml_edit(root, "factory.yaml", change)
+
+
+def _without_monitors(document: dict) -> None:
+    document["artifacts"].remove("monitors")
+
+
 def _both(*tampers: Tamper) -> Tamper:
     def apply(root: Path) -> None:
         for tamper in tampers:
@@ -370,6 +412,7 @@ CASES = [
     # --- Codegen -----------------------------------------------------------------------------
     Case("CG003", _contract("attrition_signals", _custom_check_on_source)),
     Case("CG005", _contract("customer_intel", _layout)),
+    Case("MON001", _factory(_without_monitors)),
     # --- Grain and lineage -------------------------------------------------------------------
     Case("GRAIN001", _contract("customer_intel", _grain), note="coarser-grain"),
     Case(
@@ -387,6 +430,134 @@ CASES = [
         _replace(f"{CI}/models/customer_profile.sql", "  c.state,\n", "  c.ssn AS state,\n"),
     ),
     Case("LINEAGE003", _contract("customer_intel", _deposit_becomes_pii)),
+    # Sensitivity must survive every way of transforming or routing a tagged column.
+    Case(
+        "LINEAGE001",
+        _leak(f"SELECT customer_id AS k, CAST(date_of_birth AS VARCHAR) AS x FROM {CUSTOMERS}"),
+        note="cast-rename",
+    ),
+    Case(
+        "LINEAGE001",
+        _leak(f"SELECT customer_id AS k, to_hex(sha256(to_utf8(email))) AS x FROM {CUSTOMERS}"),
+        note="hash",
+    ),
+    Case(
+        "LINEAGE001",
+        _leak(f"SELECT customer_id AS k, CONCAT('n:', full_name) AS x FROM {CUSTOMERS}"),
+        note="concat",
+    ),
+    Case(
+        "LINEAGE001",
+        _leak(
+            f"SELECT customer_id AS k, CASE WHEN state = 'CA' THEN email END AS x FROM {CUSTOMERS}"
+        ),
+        note="case-branch",
+    ),
+    Case(
+        "LINEAGE001",
+        _leak(
+            f"SELECT state AS k, CAST(max(email) AS VARCHAR) AS x FROM {CUSTOMERS} GROUP BY state"
+        ),
+        note="aggregate",
+    ),
+    Case(
+        "LINEAGE001",
+        _leak(
+            f"WITH a AS (SELECT customer_id AS id, email AS e FROM {CUSTOMERS}), "
+            "b AS (SELECT id AS k2, e AS e2 FROM a) SELECT k2 AS k, e2 AS x FROM b"
+        ),
+        note="cte-chain",
+    ),
+    Case(
+        "LINEAGE001",
+        _leak(
+            f"SELECT customer_id AS k, y AS x FROM "
+            f"(SELECT customer_id, email AS y FROM {CUSTOMERS}) q"
+        ),
+        note="subquery",
+    ),
+    Case(
+        "LINEAGE001",
+        _leak(
+            f"SELECT customer_id AS k, state AS x FROM {CUSTOMERS} "
+            f"UNION ALL SELECT customer_id AS k2, email AS y FROM {CUSTOMERS}"
+        ),
+        note="union-second-branch",
+    ),
+    Case(
+        "LINEAGE001",
+        _both(
+            lambda root: add_model(
+                root, CI, "leak_a", f"SELECT customer_id, full_name AS n FROM {CUSTOMERS}"
+            ),
+            _leak("SELECT customer_id AS k, CAST(n AS VARCHAR) AS x FROM leak_a"),
+        ),
+        note="through-sibling-model",
+    ),
+    Case(
+        "LINEAGE001",
+        _leak(
+            f"SELECT c.customer_id AS k, u.v AS x FROM {CUSTOMERS} AS c "
+            "CROSS JOIN UNNEST(ARRAY[c.email]) AS u(v)"
+        ),
+        note="unnest",
+    ),
+    Case(
+        "LINEAGE001",
+        _leak(
+            "SELECT customer_id AS k, CAST(age_band AS VARCHAR) AS x "
+            "FROM product.customer_intel.customer_profile",
+            directory=AS,
+        ),
+        note="through-consumed-product",
+    ),
+    Case(
+        "LINEAGE001",
+        lambda root: remove(root, f"{CI}/waivers.yaml"),
+        note="age-band-waiver-removed",
+    ),
+    Case(
+        "LINEAGE002",
+        _leak(
+            f"SELECT customer_id AS k, state AS x FROM {CUSTOMERS} "
+            f"UNION ALL SELECT customer_id AS k2, ssn AS y FROM {CUSTOMERS}"
+        ),
+        note="union-second-branch",
+    ),
+    Case(
+        "LINEAGE003",
+        _leak(
+            "WITH c AS (SELECT customer_id, email FROM product.customer_intel.customer_profile) "
+            "SELECT customer_id AS k, email AS x FROM c",
+            directory=AS,
+        ),
+        note="through-cte",
+    ),
+    Case(
+        "LINEAGE004",
+        _leak(f"SELECT customer_id AS k, state AS x FROM {CUSTOMERS} WHERE email IS NOT NULL"),
+        Severity.WARNING,
+        note="where",
+    ),
+    Case(
+        "LINEAGE004",
+        _leak(
+            f"SELECT a.customer_id AS k, a.state AS x FROM {CUSTOMERS} a "
+            f"JOIN {CUSTOMERS} b ON a.full_name = b.full_name"
+        ),
+        Severity.WARNING,
+        note="join",
+    ),
+    Case(
+        "LINEAGE004",
+        _leak(
+            "SELECT customer_id AS k, CAST(deposit_balance AS VARCHAR) AS x "
+            "FROM product.customer_intel.customer_profile WHERE email IS NOT NULL",
+            directory=AS,
+        ),
+        Severity.WARNING,
+        note="through-consumed-product",
+    ),
     # --- SLA, docs, consumers ----------------------------------------------------------------
     Case("SLA001", _contract("customer_intel", _sla(schedule="3d"))),
     Case("SLA002", _contract("customer_intel", _sla(freshness="20h"))),
@@ -488,6 +659,8 @@ def test_tamper_table_covers_every_required_rule() -> None:
         "LINEAGE001",
         "LINEAGE002",
         "LINEAGE003",
+        "LINEAGE004",
+        "MON001",
         "SLA001",
         "SLA002",
         "DOC002",

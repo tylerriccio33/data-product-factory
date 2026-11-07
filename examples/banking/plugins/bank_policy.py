@@ -66,7 +66,7 @@ def masked_views(ctx: ArtifactContext) -> dict[str, str]:
         projections = []
         for column in output.columns:
             quoted = f'"{column.name}"'
-            if column.classification == "pii":
+            if column.classification in {"pii", "restricted"}:
                 projections.append(
                     f"  to_hex(sha256(to_utf8(CAST({quoted} AS VARCHAR)))) AS {quoted}"
                 )

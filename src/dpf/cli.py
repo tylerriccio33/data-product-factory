@@ -285,11 +285,15 @@ def lineage(
     product: str,
     column: Annotated[str | None, typer.Argument(help="output or output.column")] = None,
     as_json: AsJson = False,
+    pii: Annotated[bool, typer.Option("--pii", help="Where tagged source columns went.")] = False,
 ) -> None:
     """Show column-level lineage, down to source tables and upstream products."""
     project = load_project()
     if product not in project.products:
         raise FactoryError(f"Unknown product {product!r}")
+    if pii:
+        _show_pii(project, product, column, as_json)
+        return
     analysis = ProjectAnalysis(project).of(product)
     document = {
         output: {c: sorted(str(r) for r in refs) for c, refs in analysis.lineage[output].items()}
@@ -308,6 +312,35 @@ def lineage(
         typer.echo(output_name)
         for name, refs in columns.items():
             typer.echo(f"  {name} <- {', '.join(refs) or '(derived, no column inputs)'}")
+
+
+def _show_pii(project: Project, product: str, column: str | None, as_json: bool) -> None:
+    from dpf.pii import pii_report
+
+    report = pii_report(project, ProjectAnalysis(project), project.products[product])
+    if column:
+        output_name, _, column_name = column.partition(".")
+        report["columns"] = [
+            c
+            for c in report["columns"]
+            if c["output"] == output_name and (not column_name or c["column"] == column_name)
+        ]
+    if as_json:
+        _print(report)
+        return
+    for entry in report["columns"]:
+        typer.echo(
+            f"{entry['output']}.{entry['column']}  [{entry['classification']}]  {entry['status']}"
+        )
+        for source in entry["sources"]:
+            typer.echo(f"  {source['influence']:8} {source['source']} ({source['tag']})")
+            for path in source["paths"]:
+                typer.echo(f"           {' <- '.join(path)}")
+        for found in entry["findings"]:
+            waiver = found["waiver"]
+            note = f"  waived by {waiver['owner']}: {waiver['reason']}" if waiver else ""
+            typer.echo(f"  {found['rule']}: {found['message']}{note}")
+    typer.echo(f"{report['summary']}")
 
 
 @app.command()
