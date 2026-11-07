@@ -15,7 +15,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict
 
 from dpf.findings import Finding
-from dpf.plugins.api import Gate, GateContext
+from dpf.plugins.api import CoreGateContext, Gate
 from dpf.plugins.registry import Registry
 
 CONFIG_FILE = ".sqlfluff"
@@ -93,7 +93,7 @@ def fix_sql(config: Any, sql: str, path: str) -> str:
     return Linter(config=config).lint_string(sql, fname=path, fix=True).fix_string()[0]
 
 
-def _finding(ctx: GateContext, model_name: str, path: str, violation: Any) -> Finding:
+def _finding(ctx: CoreGateContext, model_name: str, path: str, violation: Any) -> Finding:
     code = violation.rule_code()
     parse_error = code in ("PRS", "TMP")
     return ctx.finding(
@@ -117,7 +117,7 @@ class FluffGate(Gate):
 
     Config = FluffConfig
 
-    def run(self, ctx: GateContext) -> Iterator[Finding]:
+    def run(self, ctx: CoreGateContext) -> Iterator[Finding]:
         options: FluffConfig = ctx.config
         config = build_config(ctx.project.root, options)
         for name, model in ctx.product.models.items():
