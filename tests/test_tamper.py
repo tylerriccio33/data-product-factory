@@ -147,8 +147,8 @@ def _loan_balance_double(document: dict) -> None:
 
 LOAN_AS_DOUBLE = _replace(
     f"{CI}/models/customer_profile.sql",
-    "CAST(COALESCE(a.loan_balance, 0) AS DECIMAL(18, 2)) AS loan_balance",
-    "CAST(COALESCE(a.loan_balance, 0) AS DOUBLE) AS loan_balance",
+    "cast(coalesce(a.loan_balance, 0) AS DECIMAL(18, 2)) AS loan_balance",
+    "cast(coalesce(a.loan_balance, 0) AS DOUBLE) AS loan_balance",
 )
 
 
@@ -278,7 +278,7 @@ CASES = [
         "SQL013",
         _replace(
             f"{CI}/models/stg_cases.sql",
-            "CAST(case_ref AS VARCHAR) AS case_id",
+            "cast(case_ref AS VARCHAR) AS case_id",
             "case_ref AS case_id",
         ),
         note="uncast-column",
@@ -306,6 +306,16 @@ CASES = [
         ),
         Severity.WARNING,
     ),
+    # --- Style (sqlfluff) --------------------------------------------------------------------
+    Case(
+        "FLUFF.LT01",
+        _replace(
+            f"{CI}/models/account_rollup.sql",
+            "FROM source.core.accounts",
+            "FROM  source.core.accounts",
+        ),
+    ),
+    Case("FLUFF.PRS", _model("fluff_broken", "SELECT (1 +\n"), note="parse-failure"),
     # --- Semantics ---------------------------------------------------------------------------
     Case(
         "SEM001",
@@ -390,7 +400,7 @@ CASES = [
         "CONTRACT004",
         _replace(
             f"{CI}/models/customer_profile.sql",
-            "CAST(COALESCE(a.card_limit, 0) AS DECIMAL(18, 2)) AS card_limit",
+            "cast(coalesce(a.card_limit, 0) AS DECIMAL(18, 2)) AS card_limit",
             "COALESCE(a.card_limit, 0) AS card_limit",
         ),
     ),
@@ -600,8 +610,8 @@ CASES = [
         "BANK001",
         _replace(
             f"{CI}/models/account_rollup.sql",
-            "  COUNT_IF(status <> 'closed') AS open_account_count,",
-            "  COUNT_IF(status <> 'closed') AS open_account_count,\n"
+            "  count_if(status <> 'closed') AS open_account_count,",
+            "  count_if(status <> 'closed') AS open_account_count,\n"
             "  MAX(account_number) AS card_number,",
         ),
     ),

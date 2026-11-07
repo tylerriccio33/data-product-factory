@@ -10,6 +10,7 @@ def register_builtins(registry: Registry) -> None:
     from dpf.artifacts import catalog_artifact, docs_artifact, pii_lineage_artifact
     from dpf.catalog.yaml_adapter import load_yaml_catalog
     from dpf.gates.command import CommandGate
+    from dpf.gates.fluff import register_fluff
     from dpf.gates.lint_rules import register_lint_rules
     from dpf.gates.review import AgentReviewGate
     from dpf.gates.runtime import RUNTIME_RULE_DOCS, DuckDbRuntimeGate
@@ -49,6 +50,7 @@ def register_builtins(registry: Registry) -> None:
     for doc in RUNTIME_RULE_DOCS:
         registry.add_rule_doc(doc)
     register_lint_rules(registry)
+    register_fluff(registry)
     registry.add_catalog_adapter("yaml", load_yaml_catalog)
     registry.add_artifact("catalog", catalog_artifact)
     registry.add_artifact("docs", docs_artifact)

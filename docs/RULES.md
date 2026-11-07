@@ -24,6 +24,7 @@ per pipeline gate (`severity: {RULE: warning}`), and a waiver can silence a rule
 | review.agent | agentic | Verify a coding agent's verdict: bound to these inputs, complete, and cited |
 | runtime.duckdb | deterministic | Run setup, build, and every check on DuckDB with fixtures; publish only if clean |
 | sla.budget | deterministic | The promised freshness is achievable given input SLAs and the build schedule |
+| sql.fluff | deterministic | sqlfluff style and format lint of the product's authored model files (Trino) |
 | sql.lint | deterministic | Parse every model, then run all registered SQL lint rules |
 
 `kind` is one of `deterministic`, `agentic`, `external`. Gates added by plugins appear in `dpf plugins list` with the plugin that provided them.
@@ -104,6 +105,9 @@ in `factory.yaml`; see [PLUGINS.md](PLUGINS.md).
 | TRINO001 | sql.lint | Integer division truncates in Trino | Cast the numerator: CAST(a AS DOUBLE) / b. |
 | TRINO002 | sql.lint | A date or timestamp is compared with a string literal | Use a typed literal: DATE '2025-01-31'. |
 | TRINO003 | sql.lint | A selected column is neither grouped nor aggregated | Add it to GROUP BY, or aggregate it. |
+| FLUFF.PRS | sql.fluff | sqlfluff cannot parse a model | Fix the syntax at the reported line and column. |
+| FLUFF.TMP | sql.fluff | sqlfluff could not template a model | Fix the reported text. |
+| FLUFF.<code> | sql.fluff | A sqlfluff style rule, e.g. FLUFF.LT01 (layout), CP01 (capitalisation) | `dpf fmt` autofixes most. |
 | EXT001 | command | An external gate reported a problem |  |
 | EXT002 | command | An external gate failed to run or produced unreadable output |  |
 | RUNTIME001 | runtime.duckdb | The DuckDB runtime is not installed | `uv sync --extra runtime`, or remove the gate from the pipeline. |
@@ -151,3 +155,32 @@ one freshness monitor per output (from `"<table>$snapshots"` `committed_at`) and
 source with a `freshness_sla` (stream sources by their declared event time, batch sources by
 snapshot commit time). Each query returns one row with `breached`. `MON001` fires when the
 contract or a consumed source promises freshness that no generated monitor covers.
+
+## sql.fluff (style lint)
+
+`sql.fluff` runs sqlfluff in-process on `products/<p>/models/*.sql`, the authored files only, never
+generated bundles. Dialect is fixed to `trino` and the templater to `raw`. Findings have the rule
+id `FLUFF.<sqlfluff code>`, with file, line and column. Waive, or change severity, by that full id
+(`FLUFF.LT05`). A file sqlfluff cannot parse yields `FLUFF.PRS` rather than passing silently.
+`dpf_as_of()` and the `source.`/`product.` names parse as an ordinary function and dotted
+tables, so no preprocessing is needed. `-- noqa: LT05` comments work as in sqlfluff.
+
+Configuration layers, later wins: dpf defaults, the project's `.sqlfluff` (read from the project
+root only, user-level sqlfluff config is ignored so results are reproducible), then gate `with:`
+options (`rules`, `exclude_rules`, `max_line_length`, `config` for an extra file).
+
+Defaults: two-space indent, 100 columns (as ruff), lower-case function names (`dpf_as_of()`,
+`date_diff`, `cast`). Every other sqlfluff rule is on, except the ones dpf already owns or that
+would be unsafe:
+
+| Excluded | Why |
+| --- | --- |
+| `references` (RF01-RF06) | sqlfluff has no schema. `SQL004`/`SQL010` resolve names against the catalog and contracts, and logical names are not real tables. |
+| AM04 | Unknown result columns from `SELECT *`: `SQL009` and the contract gates own it. |
+| AM08 | Implicit cross join: `SQL015` owns join conditions. |
+| CV05 | `= NULL`: `SEM005`. |
+| ST06 | Its autofix reorders SELECT targets, which changes output column order. |
+| ST09 | Its autofix swaps the operands of join conditions, which is churn. |
+
+`dpf fmt [PRODUCTS]` applies sqlfluff's autofixes to model files. Review the diff: formatting changes
+the product hash, and with it any released version's content.

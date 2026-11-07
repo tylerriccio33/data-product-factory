@@ -50,6 +50,7 @@ pipeline:
         - uses: contract.semver
         - uses: contract.immutable
         - uses: contract.consumers
+        - uses: sql.fluff
     - name: policy
       gates:
         # A gate from a local plugin.

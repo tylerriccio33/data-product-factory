@@ -158,6 +158,7 @@ rows), then 04. The factory does not run any of them and does not enforce that o
 | `dpf verify [PRODUCTS] [-f FORMAT] [-o FILE] [--env E]` | Full pipeline including reviews. Records evidence in `.dpf/evidence/`. |
 | `dpf run PRODUCT [--env E] [--engine duckdb] [--json]` | Optional local test runtime: run the bundle on DuckDB with `fixtures/`; publish only if no ERROR check returns rows. See [docs/RUNTIME.md](docs/RUNTIME.md). |
 | `dpf compile [PRODUCTS] [--env E] [--check] [--json]` | Write bundles. `--check` verifies existing bundles instead. |
+| `dpf fmt [PRODUCTS]` | Autofix sqlfluff style findings (`sql.fluff`) in model files. |
 | `dpf contract sync PRODUCT [--output MODEL]... [--write]` | Generate `contract.yaml` from the SQL. |
 | `dpf contract diff PRODUCT [--json]` | Compare the contract with the latest earlier release and show the required bump. |
 | `dpf lineage PRODUCT [OUTPUT[.COLUMN]] [--json] [--pii]` | Column-level lineage to source tables and upstream products. `--pii` shows where tagged source columns went and how they are classified. |
