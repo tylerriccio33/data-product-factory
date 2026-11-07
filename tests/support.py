@@ -10,7 +10,7 @@ from typing import Any
 import yaml
 
 from dpf.findings import Finding, GateResult, Severity
-from dpf.pipeline import PipelineRun, run_pipeline
+from dpf.pipeline import LINT_SKIPS, PipelineRun, run_pipeline
 from dpf.project import Project, load_project
 
 REPO = Path(__file__).resolve().parent.parent
@@ -70,6 +70,7 @@ def load(root: Path) -> Project:
 
 
 def fast(root: Path, **kwargs: Any) -> PipelineRun:
+    kwargs.setdefault("skip_uses", LINT_SKIPS)
     return run_pipeline(load(root), **kwargs)
 
 
@@ -91,8 +92,3 @@ def findings_of(run: PipelineRun, rule: str) -> list[Finding]:
 
 def errors(run: PipelineRun) -> list[Finding]:
     return [f for f in all_findings(run) if f.severity is Severity.ERROR and not f.waived_by]
-
-
-def lint_reviews_too(root: Path) -> None:
-    """The demo's `fast` profile leaves the review stage out. Put it back."""
-    sub(root, "factory.yaml", "fast: [static, policy]", "fast: [static, policy, review]")

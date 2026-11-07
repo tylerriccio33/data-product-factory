@@ -332,10 +332,10 @@ def _model_order(models: dict[str, ModelAnalysis]) -> tuple[list[str], list[str]
 
 
 def _unresolved_column_finding(message: str, model: ModelFile) -> Finding:
-    match = re.search(r"Column '([^']+)'", message)
+    match = re.search(r"Column '([^']+)'|Unknown column: (\S+)", message)
     line = None
     if match:
-        needle = match[1].rsplit(".", 1)[-1]
+        needle = (match[1] or match[2]).rsplit(".", 1)[-1]
         for number, text in enumerate(model.sql.splitlines(), start=1):
             if re.search(rf"\b{re.escape(needle)}\b", text):
                 line = number
@@ -348,6 +348,31 @@ def _unresolved_column_finding(message: str, model: ModelFile) -> Finding:
         line=line,
         hint="Check the column against the source catalog or the upstream product's contract.",
     )
+
+
+def _non_empty(node: Any) -> Any:
+    """sqlglot rejects a schema with a table that has no columns, e.g. a project with no
+    catalogs yet, so leave empty namespaces out."""
+    if not isinstance(node, dict):
+        return node
+    pruned = {key: _non_empty(value) for key, value in node.items()}
+    return {key: value for key, value in pruned.items() if value != {}}
+
+
+def _unanalyzable(name: str, model: ModelFile, reason: str) -> Finding:
+    return Finding(
+        rule="SQL011",
+        severity=Severity.ERROR,
+        message=f"Could not statically analyze model {name}: {reason}",
+        file=model.path,
+        hint="Simplify the query, or split it into smaller models.",
+    )
+
+
+def _qualify_failure(message: str, model: ModelFile) -> Finding:
+    if "could not be resolved" in message or "Unknown column" in message:
+        return _unresolved_column_finding(message, model)
+    return _unanalyzable(model.name, model, message.split(". Line:")[0])
 
 
 class NotOneStatement(ParseError):
@@ -440,28 +465,21 @@ def analyze_product(project: Project, product: Product) -> ProductAnalysis:
         try:
             qualified = qualify(
                 internal,
-                schema=schema,
+                schema=_non_empty(schema),
                 dialect=DIALECT,
                 validate_qualify_columns=True,
                 quote_identifiers=False,
             )
         except OptimizeError as exc:
-            # Unknown tables are reported by the reference rules, so don't report them twice.
-            if "could not be resolved" in str(exc):
-                findings.append(_unresolved_column_finding(str(exc), analysis.model))
+            # Never swallowed: a model that cannot be qualified is a finding, so that the
+            # semantic rules going quiet on it can't read as a pass.
+            findings.append(_qualify_failure(str(exc), analysis.model))
             continue
         except Exception as exc:  # sqlglot raises bare errors on some malformed inputs
-            findings.append(
-                Finding(
-                    rule="SQL011",
-                    severity=Severity.WARNING,
-                    message=f"Could not statically analyze model {name}: {exc}",
-                    file=analysis.model.path,
-                    hint="Simplify the query, or split it into smaller models.",
-                )
-            )
+            findings.append(_unanalyzable(name, analysis.model, str(exc)))
             continue
         if not isinstance(qualified, exp.Query):
+            findings.append(_unanalyzable(name, analysis.model, "it is not a query"))
             continue
         analysis.qualified = qualified
         analysis.columns = list(qualified.named_selects)

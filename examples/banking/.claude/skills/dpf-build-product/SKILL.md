@@ -1,6 +1,6 @@
 ---
 name: dpf-build-product
-description: Use when creating a new data product or changing an existing one in a dpf factory project (adding or editing models, contract, docs, or product.yaml), until `dpf lint` passes.
+description: Use when creating a new data product or changing an existing one in a dpf factory project (adding or editing models, contract, docs, or product.yaml), until `dpf done` exits 0.
 ---
 
 # Build or change a data product
@@ -12,8 +12,10 @@ checks statically.
 ## New product
 
 1. `dpf init <name>` (name is `[a-z][a-z0-9_]*`). It creates `products/<name>/` with
-   `product.yaml`, `contract.yaml`, `docs/README.md`, `models/`.
-2. Edit `product.yaml`: owner, domain, description, tags, at least 2 real `use_cases`, and
+   `product.yaml`, `contract.yaml` (output `<name>`), `docs/README.md`, and a placeholder
+   `models/<name>.sql`.
+2. Run `dpf done` and do what its `Next:` line says; repeat. The rest of this page is the detail.
+3. Edit `product.yaml`: owner, domain, description, tags, at least 2 real `use_cases`, and
    `consumes`: sources as `<catalog>.<table>` (see `catalogs/<catalog>.yaml`), products by name.
 
 ## Change or write models
@@ -31,10 +33,10 @@ checks statically.
 
 ## Contract
 
-1. `dpf sync <product> --output <model> [--output <model2>]`. It writes types, grain,
-   nullability, and descriptions and classifications inherited through lineage, and keeps anything
-   already written by hand. Run it again after every SQL change (`--output` is only needed the
-   first time a model is published). It also writes the bundle to `target/`.
+1. `dpf sync <product>`. It writes types, grain, nullability, and descriptions and
+   classifications inherited through lineage, and keeps anything already written by hand. Run it
+   again after every SQL change. It also writes the bundle to `target/`. To publish another model,
+   add an entry for it under `outputs:` in `contract.yaml` first (`grain: []`, `columns: []`).
 2. By hand, in `contract.yaml`: the output `description`, every column `description` (15+
    characters, say what it means and its units or edge cases), `classification` where lineage
    can't know it, `checks` (`accepted_values`, `range`, `references`), custom checks, `min_rows`,
@@ -50,11 +52,11 @@ the contract.
 
 ## Verify
 
-1. `dpf lint --format json`. Fix findings by `rule` (`docs/RULES.md` gives the fix); `dpf lint
-   --fix` autofixes style. Re-run until exit 0.
-2. `dpf test <product>` runs the bundle on DuckDB against `fixtures/`. Exit 4 means an ERROR check
-   returned rows.
-3. `dpf sync --check`. Do not edit anything in `target/`.
+1. `dpf done --json`. Do what `next` says; `dpf done --explain RULE` explains a rule, and `dpf lint
+   --fix` autofixes style. Repeat until exit 0. It runs every gate, `dpf test` (DuckDB against
+   `fixtures/`), and the bundle check. Do not edit anything in `target/`.
+2. `dpf test <product>` shows sample rows for a failed check (exit 4 means an ERROR check returned
+   rows). `dpf done <product> --diff` suggests the version bump for a contract change.
 
 ## Waivers
 
@@ -64,5 +66,5 @@ message). Prefer fixing the finding.
 
 ## Report
 
-State what changed, the result of `dpf lint`, and that nothing was executed on Trino and no data
+State what changed, the result of `dpf done`, and that nothing was executed on Trino and no data
 was checked.

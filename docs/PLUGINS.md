@@ -284,8 +284,6 @@ Define `pipeline:` in `factory.yaml` to replace it entirely, as the banking exam
 
 ```yaml
 pipeline:
-  profiles:
-    fast: [static, policy]          # optional: the stages `dpf lint` runs (default: all)
   stages:
     - name: static
       continue_on_failure: false    # default; a failed stage holds back later stages
@@ -321,10 +319,22 @@ Gate entries:
 
 Stages run in order for each product. If a gate in a stage fails or errors and the stage has
 `continue_on_failure: false` (the default), gates in later stages are `blocked`. `continue_on_failure:
-true` lets later stages run. If `profiles.fast` is defined, `dpf lint` runs only the stages it lists;
-otherwise it runs every stage. A profile naming an unknown stage is a config error, exit 2.
+true` lets later stages run. `dpf lint` runs every stage except the `runtime.duckdb` and
+`review.agent` gates; `dpf done` runs every gate (the DuckDB run is `dpf test`'s own). A `profiles:`
+key from older factory.yaml files is accepted and ignored.
 
 `review.agent` is a stub: it checks that its rubric exists (`with: {rubric: <id>}`) and reports a
-skipped result (`REVIEW001`, info). It never passes and never fails a run.
+skipped result (`REVIEW001`, info). It never passes and never fails a run; `dpf done` lists it as
+`[-] Agent review: stub, not run`, uncounted.
+
+## How `dpf done` groups gates
+
+`dpf done` turns gate results into a checklist. `sql.lint`, `sql.fluff`, `grain.proof`,
+`contract.schema`, `contract.consumers` and waivers are "Lint clean"; `docs.*` is "Docs complete";
+`lineage.policy` is "PII classified"; `sla.budget` is "SLA and monitors"; `codegen.verify` is
+"Bundle up to date". Every other gate, including plugin and `command` gates, is "Custom rules", so
+a plugin gate never disappears from the checklist. A gate that crashes is an open item. Give each
+finding a `hint`: it is what `dpf done` prints as the fix. A plugin's `RuleDoc` is shown by
+`dpf done --explain RULE`.
 
 Gate config, unknown gate IDs, and bad `needs` are validated before anything runs.

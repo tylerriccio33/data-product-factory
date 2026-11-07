@@ -65,7 +65,14 @@ def references(ctx: CoreLintContext) -> Iterator[Finding]:
             )
         elif ref.kind == "source":
             if ctx.project.source_table(ref.dependency) is None:
-                yield location.model_copy(update={"message": f"Unknown source table {ref.logical}"})
+                yield location.model_copy(
+                    update={
+                        "message": f"Unknown source table {ref.logical}",
+                        "hint": f"Add table {ref.dependency.split('.')[-1]!r} to "
+                        f"catalogs/{ref.dependency.split('.')[0]}.yaml, and list that catalog "
+                        "under `catalogs:` in factory.yaml.",
+                    }
+                )
             elif ref.dependency not in declared_sources:
                 yield location.model_copy(
                     update={
@@ -486,7 +493,13 @@ RULE_DOCS = [
     ),
     RuleDoc("SQL009", "A published model uses SELECT *"),
     RuleDoc("SQL010", "A column does not resolve against the catalog or upstream contract"),
-    RuleDoc("SQL011", "A model is valid but too complex for static analysis"),
+    RuleDoc(
+        "SQL011",
+        "A model could not be statically analyzed",
+        "Column resolution failed in a way no other rule names, so the semantic rules can't "
+        "check the model. It is an error: an unanalyzed model is never a pass.",
+        "Simplify the query, or split it into smaller models.",
+    ),
     RuleDoc("SQL012", "A query depends on arbitrary row order"),
     RuleDoc(
         "SQL013",

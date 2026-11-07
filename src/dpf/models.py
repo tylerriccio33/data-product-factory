@@ -28,6 +28,19 @@ def parse_duration(value: Any) -> timedelta:
 Duration = Annotated[timedelta, BeforeValidator(parse_duration)]
 
 
+def format_duration(value: timedelta) -> str:
+    """A readable duration for messages: `1d 6h`, `90m`... never `1 day, 6:00:00`."""
+    total = int(value.total_seconds())
+    if total == 0:
+        return "0s"
+    parts = []
+    for unit, size in (("d", 86400), ("h", 3600), ("m", 60), ("s", 1)):
+        count, total = divmod(total, size)
+        if count:
+            parts.append(f"{count}{unit}")
+    return " ".join(parts)
+
+
 def parse_semver(version: str) -> tuple[int, int, int]:
     match = _SEMVER.match(version)
     if not match:
@@ -224,7 +237,8 @@ class StageConfig(Strict):
 
 class PipelineConfig(Strict):
     stages: list[StageConfig]
-    profiles: dict[str, list[str]] = Field(default_factory=dict)
+    # Pipeline profiles were removed. Accepted and ignored so existing factory.yaml files load.
+    profiles: dict[str, list[str]] = Field(default_factory=dict, exclude=True)
 
 
 class PluginConfig(Strict):

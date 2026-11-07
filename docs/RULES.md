@@ -1,6 +1,6 @@
 # Rules and gates
 
-Every finding carries a rule ID, with a summary and fix (plugins add their own). This page lists
+Every finding carries a rule ID, with a summary and fix (plugins add their own). `dpf done --explain RULE` prints any rule's entry, plugin rules included. This page lists
 the built-in rules, taken from `RULE_DOCS` in `src/dpf/gates/lint_rules.py`, and the built-in gates.
 
 The "Emitted by" column is derived from the rule prefix and the gate sources. Severity can change
@@ -24,7 +24,7 @@ per pipeline gate (`severity: {RULE: warning}`), and a waiver can silence a rule
 | sql.fluff | deterministic | sqlfluff style and format lint of the product's authored model files (Trino) |
 | sql.lint | deterministic | Parse every model, then run all registered SQL lint rules |
 
-`kind` is one of `deterministic`, `agentic`, `external`. The default pipeline is a single `static` stage (everything except `review.agent`, `command`, and
+`kind` is one of `deterministic`, `agentic`, `external`. `dpf lint` skips `review.agent` and `runtime.duckdb`. `dpf done` runs the rest and groups the results; see [PLUGINS.md](PLUGINS.md). The default pipeline is a single `static` stage (everything except `review.agent`, `command`, and
 `runtime.duckdb`). A project can replace it under `pipeline:` in `factory.yaml`; see
 [PLUGINS.md](PLUGINS.md).
 
@@ -49,7 +49,7 @@ per pipeline gate (`severity: {RULE: warning}`), and a waiver can silence a rule
 | SQL008 | sql.lint | A model uses a volatile function | Use dpf_as_of() for time. Codegen renders it as this environment's clock. |
 | SQL009 | sql.lint | A published model uses SELECT * |  |
 | SQL010 | sql.lint | A column does not resolve against the catalog or upstream contract |  |
-| SQL011 | sql.lint | A model is valid but too complex for static analysis |  |
+| SQL011 | sql.lint | A model could not be statically analyzed (an error: it is never a pass) | Simplify the query, or split it into smaller models. |
 | SQL012 | sql.lint | A query depends on arbitrary row order |  |
 | SQL013 | sql.lint | Unmodeled data is used without an explicit typed staging layer | Read it in a stg_ model where every column is CAST or TRY_CAST. |
 | SQL014 | sql.lint | A CTE shadows a sibling model |  |

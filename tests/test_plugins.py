@@ -371,10 +371,11 @@ def test_unknown_gate_is_a_plugin_error(root: Path) -> None:
         plan_pipeline(load(root))
 
 
-def test_a_profile_naming_an_unknown_stage_is_a_config_error(root: Path) -> None:
-    yaml_edit(root, "factory.yaml", lambda d: d["pipeline"]["profiles"]["fast"].append("ghost"))
-    with pytest.raises(ConfigError, match="unknown stages"):
-        plan_pipeline(load(root))
+def test_given_a_removed_profiles_key_when_loading_then_it_is_accepted_and_ignored(
+    root: Path,
+) -> None:
+    yaml_edit(root, "factory.yaml", lambda d: d["pipeline"].__setitem__("profiles", {"x": ["y"]}))
+    assert plan_pipeline(load(root))
 
 
 # --- Loading ---------------------------------------------------------------------------------

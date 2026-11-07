@@ -14,11 +14,18 @@ from typing import Annotated
 import typer
 import yaml
 
-from dpf import scaffold
-from dpf.codegen import bundle_dir, compile_product, render_bundle, verify_bundle, write_bundle
+from dpf import __version__, inspection, scaffold
+from dpf.checklist import build_checklist, render
+from dpf.codegen import (
+    bundle_dir,
+    bundle_problems,
+    compile_product,
+    render_bundle,
+    write_bundle,
+)
 from dpf.contract_sync import sync_contract
 from dpf.errors import FactoryError
-from dpf.pipeline import run_pipeline
+from dpf.pipeline import LINT_SKIPS, run_pipeline
 from dpf.plugins.bridge import run_summary
 from dpf.project import Project, load_project
 from dpf.sql.analysis import ProjectAnalysis
@@ -31,6 +38,21 @@ Output = Annotated[Path | None, typer.Option("--output", "-o", help="Write the r
 Env = Annotated[str | None, typer.Option("--env", help="Environment from factory.yaml")]
 Gates = Annotated[list[str] | None, typer.Option("--gate", "-g", help="Only run these gates")]
 AsJson = Annotated[bool, typer.Option("--json", help="Print machine-readable JSON")]
+
+
+def _version(value: bool) -> None:
+    if value:
+        typer.echo(f"dpf {__version__}")
+        raise typer.Exit()
+
+
+@app.callback()
+def _root(
+    version: Annotated[
+        bool, typer.Option("--version", callback=_version, is_eager=True, help="Show the version")
+    ] = False,
+) -> None:
+    """Data Product Factory: SQL and a YAML contract in, a checked Trino bundle out."""
 
 
 def _print(document: object) -> None:
@@ -73,9 +95,7 @@ def init(
         directory = scaffold.new_product(cwd / "products", name)
         typer.echo(f"Created factory project {cwd.name!r} in {cwd}")
     typer.echo(f"Created {directory}")
-    typer.echo(
-        f"Next: write {directory.name}/models/*.sql, then run `dpf sync {name} --output <model>`"
-    )
+    typer.echo(f"Edit {directory.name}/models/{name}.sql, then run `dpf done` to see what is left.")
 
 
 @app.command()
@@ -95,7 +115,7 @@ def lint(
     if fix:
         _fix_style(project, names)
         project = load_project()
-    run = run_pipeline(project, names, env, set(gate) if gate else None)
+    run = run_pipeline(project, names, env, set(gate) if gate else None, LINT_SKIPS)
     report = project.registry.reporter(fmt)(run_summary(run))
     if output:
         output.write_text(report + "\n")
@@ -127,8 +147,7 @@ def run_tests(
     Exit 0 published, 1 could not run faithfully (missing fixtures, untranspilable SQL), 2 usage
     or missing duckdb, 4 an ERROR check returned rows so nothing was published.
     """
-    from dpf.runtime import RuntimeUnavailableError, create_engine
-    from dpf.runtime.runner import run_product
+    from dpf.runtime.runner import run_on_duckdb
 
     project = load_project()
     names = _known(project, [product] if product else None)
@@ -138,14 +157,7 @@ def run_tests(
     analysis = ProjectAnalysis(project)
     reports = []
     for name in names:
-        try:
-            runtime = create_engine("duckdb")
-        except RuntimeUnavailableError as exc:
-            raise FactoryError(str(exc)) from exc
-        try:
-            reports.append(run_product(project, analysis, name, env_name, runtime))
-        finally:
-            runtime.close()
+        reports.append(run_on_duckdb(project, analysis, name, env_name))
     if as_json:
         _print(reports[0].to_dict() if product else [r.to_dict() for r in reports])
     else:
@@ -167,14 +179,13 @@ def _echo_test_report(report, env_name: str) -> None:
     for issue in report.all_issues:
         typer.echo(f"{issue.severity.value.upper()} {issue.rule} {issue.product}: {issue.message}")
     if report.exit_code == 4:
-        typer.echo("Not published: fix the failing checks (see docs/RULES.md, RUNTIME004).")
+        typer.echo("Not published: fix the failing checks (`dpf done --explain RUNTIME004`).")
 
 
 @app.command()
 def sync(
     products: Products = None,
     env: Env = None,
-    output: Annotated[list[str] | None, typer.Option(help="Publish a model as an output")] = None,
     check: Annotated[
         bool,
         typer.Option("--check", help="Write nothing; exit 1 if the contract or bundle is stale"),
@@ -184,6 +195,7 @@ def sync(
     """Update each contract from its SQL, then write each product's Trino bundle to target/.
 
     Hand-written contract fields are kept; a type that cannot be proven is written as UNKNOWN.
+    Outputs are the entries under `outputs:` in contract.yaml: add one to publish another model.
     """
     project = load_project()
     env_name = env or project.config.verify_environment
@@ -194,7 +206,7 @@ def sync(
 
     for name in [n for n in project.topo_order if n in names]:
         path = project.products[name].directory / "contract.yaml"
-        text = sync_contract(project, ProjectAnalysis(project), name, output)
+        text = sync_contract(project, ProjectAnalysis(project), name)
         if yaml.safe_load(path.read_text()) == yaml.safe_load(text):
             continue
         report[name]["stale"].append("contract.yaml differs from the SQL")
@@ -204,23 +216,18 @@ def sync(
 
     analysis = ProjectAnalysis(project)
     for name in names:
+        entry = report[name]
+        entry["unpublished"] = sorted(
+            set(project.products[name].models) - set(project.products[name].contract.outputs)
+        )
+        if check:
+            entry["stale"] += bundle_problems(project, analysis, name, env_name)
+            continue
         files = render_bundle(project, analysis, compile_product(project, analysis, name, env_name))
         directory = bundle_dir(project, env_name, name)
-        entry = report[name]
-        if check:
-            on_disk = directory.is_dir()
-            entry["stale"] += (
-                verify_bundle(directory) if on_disk else [f"{directory} does not exist"]
-            )
-            entry["stale"] += [
-                f"{path} is stale, run `dpf sync`"
-                for path, content in files.items()
-                if (directory / path).is_file() and (directory / path).read_text() != content
-            ]
-        else:
-            write_bundle(directory, files)
-            entry["files"] = sorted(files)
-            entry["directory"] = str(directory)
+        write_bundle(directory, files)
+        entry["files"] = sorted(files)
+        entry["directory"] = str(directory)
     stale = any(entry["stale"] for entry in report.values())
     if as_json:
         _print(report)
@@ -233,7 +240,95 @@ def sync(
             else:
                 updated = " (contract updated)" if entry["stale"] else ""
                 typer.echo(f"{name}: {len(entry['files'])} files in {entry['directory']}{updated}")
+            if entry["unpublished"]:
+                typer.echo(
+                    f"  not published (intermediate): {', '.join(entry['unpublished'])}. "
+                    f"To publish one, add it under `outputs:` in "
+                    f"{project.products[name].rel_dir}/contract.yaml"
+                )
     raise typer.Exit(1 if check and stale else 0)
+
+
+_MODES = ("explain", "lineage", "pii", "graph", "catalog", "diff")
+
+
+@app.command()
+def done(
+    args: Annotated[
+        list[str] | None,
+        typer.Argument(
+            help="PRODUCT (default: all). With --lineage or --pii, then OUTPUT[.COLUMN]. "
+            "With --diff, then REF. With --catalog, SOURCE instead of PRODUCT.",
+            show_default=False,
+        ),
+    ] = None,
+    env: Env = None,
+    as_json: AsJson = False,
+    explain: Annotated[
+        str | None, typer.Option("--explain", metavar="RULE", help="Explain a rule and its fix")
+    ] = None,
+    lineage: Annotated[bool, typer.Option("--lineage", help="Column lineage of PRODUCT")] = False,
+    pii: Annotated[bool, typer.Option("--pii", help="Where tagged source columns went")] = False,
+    graph: Annotated[bool, typer.Option("--graph", help="Products in build order")] = False,
+    catalog: Annotated[bool, typer.Option("--catalog", help="Source tables")] = False,
+    diff: Annotated[
+        bool, typer.Option("--diff", help="Contract changes since a git ref, and the bump")
+    ] = False,
+) -> None:
+    """What is finished and what is left, with the exact next action. Writes nothing.
+
+    Exit 0 only when every product is complete. Done means the static checks and the DuckDB
+    fixture run passed; nothing has run on Trino. The other flags print one view and exit.
+    """
+    chosen = [
+        mode
+        for mode, on in zip(
+            _MODES, (explain is not None, lineage, pii, graph, catalog, diff), strict=True
+        )
+        if on
+    ]
+    if len(chosen) > 1:
+        raise FactoryError(f"Use one of --{', --'.join(_MODES)}, not {' and '.join(chosen)}.")
+    positional = args or []
+    limits = {None: 1, "explain": 0, "lineage": 2, "pii": 2, "graph": 0, "catalog": 1, "diff": 2}
+    mode = chosen[0] if chosen else None
+    if len(positional) > limits[mode]:
+        raise FactoryError(f"Unexpected argument {positional[limits[mode]]!r}.")
+    needs_product = mode in {"lineage", "pii", "diff"}
+    if needs_product and not positional:
+        raise FactoryError(f"--{mode} needs a PRODUCT: `dpf done PRODUCT --{mode}`.")
+
+    project = load_project()
+    if mode is None:
+        checklist = build_checklist(project, _known(project, positional[:1]), env)
+        _print(checklist.to_dict()) if as_json else typer.echo(render(checklist))
+        raise typer.Exit(checklist.exit_code)
+    _inspect(project, mode, positional, explain, as_json)
+
+
+def _inspect(
+    project: Project, mode: str, positional: list[str], explain: str | None, as_json: bool
+) -> None:
+    second = positional[1] if len(positional) > 1 else None
+    if mode == "explain":
+        document: object = inspection.explain_rule(project, explain or "")
+        text = inspection.render_rule(document)  # type: ignore[arg-type]
+    elif mode == "lineage":
+        document = inspection.lineage_document(project, _known(project, positional[:1])[0], second)
+        text = inspection.render_lineage(document)  # type: ignore[arg-type]
+    elif mode == "pii":
+        document = inspection.pii_document(project, _known(project, positional[:1])[0], second)
+        text = inspection.render_pii(document)  # type: ignore[arg-type]
+    elif mode == "graph":
+        document = inspection.graph_document(project)
+        text = inspection.render_graph(document)  # type: ignore[arg-type]
+    elif mode == "catalog":
+        document = inspection.catalog_document(project, positional[0] if positional else None)
+        text = inspection.render_catalog(document)  # type: ignore[arg-type]
+    else:
+        document = inspection.diff_document(project, _known(project, positional[:1])[0], second)
+        text = inspection.render_diff(document)  # type: ignore[arg-type]
+    _print(document) if as_json else typer.echo(text)
 
 
 def main() -> None:

@@ -1,6 +1,6 @@
 # Local test runtime (DuckDB)
 
-`dpf test [PRODUCT]` and the `runtime.duckdb` gate run a product's compiled Trino bundle on an
+`dpf test [PRODUCT]` and the `runtime.duckdb` gate run (`dpf lint` skips the gate; `dpf done` runs it as its "Tests pass" item) a product's compiled Trino bundle on an
 in-memory DuckDB, against small fixture files. It is a test aid. Trino stays the only deployment
 target, the bundle on disk is never changed, and DuckDB SQL is never written into it: each
 statement is transpiled with sqlglot at run time and thrown away.

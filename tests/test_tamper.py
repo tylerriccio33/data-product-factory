@@ -253,6 +253,15 @@ CASES = [
         ),
     ),
     Case(
+        "SQL010",
+        _replace(
+            f"{CI}/models/transaction_rollup.sql",
+            "max(event_at) AS last_txn_at\nFROM source.payments.transactions\n",
+            "max(t.event_atx) AS last_txn_at\nFROM source.payments.transactions AS t\n",
+        ),
+        note="table-qualified unknown column",
+    ),
+    Case(
         "SQL012",
         _model(
             "rn",

@@ -13,23 +13,30 @@ Run it with `uv run dpf ...`.
 
 Inner loop:
 
-1. `uv run dpf lint --format json`. Read `results[].findings[]` (`rule`, `message`, `file`, `line`,
-   `hint`). Exit 0 means every static gate passed.
-2. Look up any rule you don't understand in `docs/RULES.md`.
-3. Fix the source (SQL, contract, docs, product.yaml). Repeat. Use `dpf lint PRODUCT` to scope.
+1. `uv run dpf done --json` (or plain `dpf done`). Read `next` first: the one thing to do. Items
+   (`products[].items[]`, stable `id`s) carry `status` (`done`, `open`, `blocked`, `stub`, `na`) and
+   `findings[]` (`rule`, `message`, `file`, `line`, `hint`). Exit 0 means complete.
+2. Look up any rule you don't understand with `dpf done --explain RULE` (or `docs/RULES.md`).
+3. Do what `next` says (edit the file, run the command), then run `dpf done` again. `dpf lint
+   --format json` gives the raw gate results when you need them. A `blocked` item is waiting on
+   the one it names. `[-] Agent review` is a stub: it has not run, and is never a pass.
+4. Other views: `dpf done PRODUCT --lineage [OUTPUT[.COLUMN]]`, `--pii`, `--graph`,
+   `--catalog [SOURCE]`, `--diff [REF]` (suggested semver bump from the contract change).
 
 Authoring a product:
 
-1. Write the model SELECT in `products/<p>/models/<name>.sql`. Use logical names only:
+1. `dpf init <p>` creates `models/<p>.sql` (a placeholder) and a `contract.yaml` with output `<p>`.
+   Write the model SELECT in `products/<p>/models/<name>.sql`. Use logical names only:
    `source.<catalog>.<table>`, `product.<product>.<output>`, sibling model names, `dpf_as_of()` for
    time. Declare every source and product in `product.yaml` `consumes`.
-2. `uv run dpf sync <p> --output <model>`. If a column type comes out `UNKNOWN`, cast the
-   expression in the SQL and sync again.
+2. `uv run dpf sync <p>`. To publish another model, add an entry for it under `outputs:` in
+   `contract.yaml` (`grain: []`, `columns: []`) and sync. If a column type comes out `UNKNOWN`,
+   cast the expression in the SQL and sync again.
 3. Fill in every `description` (15+ characters), grain, classification, checks, and the output
    description in `contract.yaml`. Keep `docs/README.md` current (Purpose, Grain, Usage,
    Limitations; every column mentioned must exist; SQL examples must resolve).
-4. `uv run dpf lint`, then `uv run dpf test <p>` to run the product on DuckDB with fixtures, then
-   `uv run dpf sync --check`.
+4. `uv run dpf done` until it exits 0 (it runs `dpf test` on DuckDB with fixtures and checks the
+   bundle is current).
 
 Rules:
 
@@ -40,6 +47,7 @@ Rules:
 - Don't silence a rule with `severity` or `allow_failure` in `factory.yaml` to get a green run.
 - Exit codes: 0 clean, 1 findings to fix, 2 usage or config error (read the `error:` line),
   4 (`dpf test` only) a check failed so nothing was published.
+- Exit codes of `dpf done`: 0 complete, 1 something is open, 2 usage or config error.
 - Passing means the text is consistent, not that the SQL works on Trino or the data is right.
   Say that when reporting.
 

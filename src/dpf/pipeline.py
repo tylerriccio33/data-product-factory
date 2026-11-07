@@ -20,7 +20,11 @@ from dpf.plugins.views import RunSummary
 from dpf.project import Product, Project
 from dpf.sql.analysis import ProductAnalysis, ProjectAnalysis
 
-LINT_PROFILE = "fast"
+# `dpf lint` is static: the DuckDB runtime and the agent-review stub run only under `dpf done`
+# (the runtime through `dpf test`'s own code path) and `dpf test`.
+LINT_SKIPS = frozenset({"runtime.duckdb", "review.agent"})
+# Rules of the skipped gate types, so an unused waiver for one is not audited by a run without it.
+UNAUDITED_PREFIXES = ("RUNTIME", "REVIEW")
 
 
 def default_pipeline() -> PipelineConfig:
@@ -62,16 +66,8 @@ class PlannedGate:
 
 
 def plan_pipeline(project: Project) -> list[PlannedGate]:
-    """Validate the whole pipeline before running anything, so config errors surface first.
-
-    Every stage runs, unless factory.yaml defines a `fast` profile: then only its stages do."""
+    """Validate the whole pipeline before running anything, so config errors surface first."""
     pipeline = effective_pipeline(project)
-    names = {stage.name for stage in pipeline.stages}
-    selected = set(pipeline.profiles.get(LINT_PROFILE, names))
-    unknown = selected - names
-    if unknown:
-        raise ConfigError(f"Profile {LINT_PROFILE!r} names unknown stages: {sorted(unknown)}")
-
     planned: list[PlannedGate] = []
     seen: set[str] = set()
     for stage in pipeline.stages:
@@ -90,8 +86,7 @@ def plan_pipeline(project: Project) -> list[PlannedGate]:
                 validated = gate_type.Config.model_validate(config.with_)
             except ValidationError as exc:
                 raise ConfigError(f"Gate {gate_id!r} has invalid `with` config: {exc}") from exc
-            if stage.name in selected:
-                planned.append(PlannedGate(stage, config, gate_type(), validated))
+            planned.append(PlannedGate(stage, config, gate_type(), validated))
     return planned
 
 
@@ -223,13 +218,13 @@ def run_pipeline(
     products: list[str] | None = None,
     env: str | None = None,
     only_gates: set[str] | None = None,
+    skip_uses: frozenset[str] = frozenset(),
 ) -> PipelineRun:
     env_name = env or project.config.verify_environment
     environment = project.config.environments.get(env_name)
     if environment is None:
         raise ConfigError(f"Unknown environment {env_name!r}")
-    plan = plan_pipeline(project)
-    total_gates = sum(len(stage.gates) for stage in effective_pipeline(project).stages)
+    plan = [p for p in plan_pipeline(project) if p.config.uses not in skip_uses]
     run = PipelineRun(load_findings=list(project.load_findings))
     if run.load_findings:
         return run
@@ -300,7 +295,10 @@ def run_pipeline(
                 product,
                 used_waivers,
                 today,
-                audit_unused=only_gates is None and len(plan) == total_gates,
+                audit_unused=only_gates is None
+                and not any(
+                    r.status in {Status.BLOCKED, Status.ERRORED} for r in run.for_product(name)
+                ),
             )
         )
     run.warnings.extend(registry.emit(PipelineEvent.PIPELINE_FINISHED, run_summary(run)))
@@ -323,7 +321,7 @@ def _waiver_result(
                     hint="Fix the underlying finding, or renew the waiver with its owner.",
                 )
             )
-        elif index not in used and audit_unused:
+        elif index not in used and audit_unused and not waiver.rule.startswith(UNAUDITED_PREFIXES):
             findings.append(
                 Finding(
                     rule="WAIVER002",

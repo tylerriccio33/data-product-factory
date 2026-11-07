@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from support import AS, CI, all_findings, fast, findings_of, lint_reviews_too, result, sub
+from support import AS, CI, all_findings, fast, findings_of, result, sub
 
 from dpf.findings import Status
 
@@ -23,8 +23,7 @@ def test_demo_has_no_unwaived_errors_and_one_waived_finding(root: Path) -> None:
 
 
 def test_review_stubs_are_skipped_and_never_block_the_pristine_demo(root: Path) -> None:
-    lint_reviews_too(root)
-    run = fast(root)
+    run = fast(root, skip_uses=frozenset())
     reviews = [r for r in run.results if r.gate_id.startswith("review.")]
     assert {r.gate_id for r in reviews} == {
         "review.semantic",
@@ -37,8 +36,7 @@ def test_review_stubs_are_skipped_and_never_block_the_pristine_demo(root: Path) 
 
 
 def test_fair_lending_review_only_applies_to_model_input_products(root: Path) -> None:
-    lint_reviews_too(root)
-    run = fast(root)
+    run = fast(root, skip_uses=frozenset())
     ci_gates = {r.gate_id for r in run.for_product("customer_intel")}
     as_gates = {r.gate_id for r in run.for_product("attrition_signals")}
     assert "review.fair_lending" not in ci_gates
@@ -46,9 +44,8 @@ def test_fair_lending_review_only_applies_to_model_input_products(root: Path) ->
 
 
 def test_a_review_with_an_unknown_rubric_errors(root: Path) -> None:
-    lint_reviews_too(root)
     sub(root, "factory.yaml", "rubric: semantic}", "rubric: nonesuch}")
-    run = fast(root)
+    run = fast(root, skip_uses=frozenset())
     assert run.exit_code == 1
     assert result(run, "customer_intel", "review.semantic").status is Status.ERRORED
 

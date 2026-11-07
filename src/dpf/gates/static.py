@@ -22,6 +22,7 @@ from dpf.codegen import (
 )
 from dpf.contract_sync import UNKNOWN_TYPE
 from dpf.findings import Finding, Severity
+from dpf.models import format_duration as fmt
 from dpf.monitors import MONITORS_JSON, SNAPSHOTS_SUFFIX, expected_monitor_ids
 from dpf.plugins import bridge
 from dpf.plugins.api import CoreGateContext, Gate
@@ -356,7 +357,7 @@ class GrainProofGate(Gate):
                     f"{found or 'none'}",
                     file=model.model.path,
                     hint="Aggregate before joining so that each join is to-one on a known key. "
-                    "See docs/RULES.md (GRAIN001).",
+                    "Run `dpf done --explain GRAIN001`.",
                 )
 
 
@@ -370,7 +371,8 @@ class SlaBudgetGate(Gate):
         if sla.freshness < sla.schedule:
             yield ctx.finding(
                 "SLA001",
-                f"Freshness {sla.freshness} is shorter than the build schedule {sla.schedule}",
+                f"Freshness {fmt(sla.freshness)} is shorter than the build schedule "
+                f"{fmt(sla.schedule)}",
                 file=contract_file,
             )
         for ref in ctx.product.spec.consumes.sources:
@@ -390,9 +392,9 @@ class SlaBudgetGate(Gate):
             if need > sla.freshness:
                 yield ctx.finding(
                     "SLA002",
-                    f"Freshness {sla.freshness} is impossible: {ref} may be "
-                    f"{table.freshness_sla} stale with {lateness} lateness, plus a "
-                    f"{sla.schedule} schedule, totalling {need}",
+                    f"Freshness {fmt(sla.freshness)} is impossible: {ref} may be "
+                    f"{fmt(table.freshness_sla)} stale with {fmt(lateness)} lateness, plus a "
+                    f"{fmt(sla.schedule)} schedule, totalling {fmt(need)}",
                     file=contract_file,
                     hint="Relax the SLA, or build more often.",
                 )
@@ -404,9 +406,9 @@ class SlaBudgetGate(Gate):
             if need > sla.freshness:
                 yield ctx.finding(
                     "SLA002",
-                    f"Freshness {sla.freshness} is impossible: {upstream.name} guarantees only "
-                    f"{upstream.contract.sla.freshness}, plus a {sla.schedule} schedule, "
-                    f"totalling {need}",
+                    f"Freshness {fmt(sla.freshness)} is impossible: {upstream.name} guarantees "
+                    f"only {fmt(upstream.contract.sla.freshness)}, plus a {fmt(sla.schedule)} "
+                    f"schedule, totalling {fmt(need)}",
                     file=contract_file,
                 )
 

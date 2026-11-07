@@ -155,18 +155,18 @@ def test_a_waiver_for_another_rule_does_not_hide_a_finding(root: Path) -> None:
     assert fast(root).exit_code == 1
 
 
-def test_unused_waivers_are_audited_only_when_every_stage_runs(root: Path) -> None:
+def test_unused_waivers_are_audited_only_when_every_gate_runs(root: Path) -> None:
     write(
         root,
         f"{AS}/waivers.yaml",
         "- rule: SEM001\n  match: nothing\n  reason: Waiving a rule that never fires.\n"
         "  owner: someone@examplebank.test\n  expires: 2030-01-01\n",
     )
-    assert not findings_of(fast(root), "WAIVER002")
-    yaml_edit(root, "factory.yaml", lambda d: d["pipeline"].pop("profiles"))
-    full = run_pipeline(load(root))
-    unused = findings_of(full, "WAIVER002")
+    assert not findings_of(fast(root, only_gates={"sla.budget"}), "WAIVER002")
+    unused = findings_of(fast(root), "WAIVER002")
     assert [f.severity for f in unused] == [Severity.WARNING]
+    add_model(root, AS, "broken", "SELECT (1 +")
+    assert not findings_of(fast(root), "WAIVER002")
 
 
 def test_severity_override_can_promote_a_warning_to_a_failure(root: Path) -> None:
@@ -236,16 +236,16 @@ def test_severity_changes_apply_without_rerunning_the_gate(root: Path) -> None:
 
 
 def test_review_stubs_never_change_the_exit_code(root: Path) -> None:
-    yaml_edit(root, "factory.yaml", lambda d: d["pipeline"].pop("profiles"))
     run = run_pipeline(load(root))
     assert run.exit_code == 0
     assert result(run, "customer_intel", "review.semantic").status is Status.SKIPPED
     assert not [f for f in all_findings(run) if f.severity is Severity.ERROR and not f.waived_by]
 
 
-def test_a_profile_leaves_its_other_stages_out(root: Path) -> None:
-    run = run_pipeline(load(root))
-    assert {r.stage for r in run.results} <= {"static", "policy"}
+def test_given_lint_skips_when_run_then_runtime_and_review_gates_are_left_out(root: Path) -> None:
+    run = fast(root)
+    assert {r.uses for r in run.results}.isdisjoint({"runtime.duckdb", "review.agent"})
+    assert {r.stage for r in run.results} == {"static", "policy"}
 
 
 def test_blocked_without_a_cause_is_still_not_success(root: Path) -> None:

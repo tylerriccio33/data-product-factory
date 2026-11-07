@@ -15,7 +15,7 @@ from dpf.codegen import (
 )
 from dpf.findings import Severity
 from dpf.project import Project
-from dpf.runtime import Engine
+from dpf.runtime import Engine, create_engine
 from dpf.runtime.fixtures import (
     FixtureError,
     fixture_path,
@@ -315,3 +315,12 @@ def run_product(
             continue
         report.products.append(_run_one(session, project, analysis, current, env))
     return report
+
+
+def run_on_duckdb(project: Project, analysis: ProjectAnalysis, name: str, env: str) -> RunReport:
+    """What `dpf test` does for one product. Raises RuntimeUnavailableError without duckdb."""
+    engine = create_engine("duckdb")
+    try:
+        return run_product(project, analysis, name, env, engine)
+    finally:
+        engine.close()

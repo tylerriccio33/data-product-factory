@@ -36,8 +36,25 @@ consumes:
   products: []
 """
 
+# The first model's placeholder. `dpf done` keeps "SQL written" open while this text is present.
+PLACEHOLDER_MARKER = "TODO: replace this placeholder"
+
+MODEL_SQL = """\
+-- TODO: replace this placeholder query with the real one.
+-- Use logical names only: source.<catalog>.<table>, product.<product>.<output>, another model
+-- in this product by file name, and dpf_as_of() for time. Declare each source or product in
+-- product.yaml under `consumes`.
+SELECT 1 AS placeholder_id
+"""
+
 CONTRACT_YAML = """\
-outputs: {}
+# One entry per published model, named after the model file. `dpf sync` fills in the columns.
+# To publish another model, add an entry for it here; models not listed stay intermediate.
+outputs:
+  {name}:
+    description: ""
+    grain: []
+    columns: []
 sla:
   freshness: 30h
   schedule: 6h
@@ -119,9 +136,9 @@ def new_product(products_dir: Path, name: str) -> Path:
     if directory.exists():
         raise FactoryError(f"Product {name} already exists at {directory}")
     _write_new(directory / "product.yaml", PRODUCT_YAML.format(name=name))
-    _write_new(directory / "contract.yaml", CONTRACT_YAML)
+    _write_new(directory / "contract.yaml", CONTRACT_YAML.format(name=name))
+    _write_new(directory / "models" / f"{name}.sql", MODEL_SQL)
     _write_new(directory / "docs" / "README.md", README.format(name=name))
-    (directory / "models").mkdir(parents=True)
     return directory
 
 

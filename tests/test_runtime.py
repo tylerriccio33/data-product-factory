@@ -332,7 +332,6 @@ def test_given_no_duckdb_package_when_creating_the_engine_then_the_message_is_cl
 
 
 def gate_run(root: Path, product: str = "customer_intel"):
-    yaml_edit(root, "factory.yaml", lambda d: d["pipeline"].pop("profiles"))
     return run_pipeline(
         load(root),
         [product],

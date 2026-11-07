@@ -7,11 +7,12 @@ from pathlib import Path
 
 import pytest
 import yaml
-from support import AS, CI, add_model, load, sub
+from support import AS, CI, add_model, load, sub, yaml_edit
 from typer.testing import CliRunner
 
 from dpf import inspection
 from dpf.cli import app, main
+from dpf.pipeline import run_pipeline
 
 runner = CliRunner()
 
@@ -23,7 +24,7 @@ def invoke(*args: str):
 def test_help_lists_exactly_the_public_commands() -> None:
     from typer.main import get_command
 
-    assert set(get_command(app).commands) == {"init", "lint", "test", "sync"}  # type: ignore[attr-defined]
+    assert set(get_command(app).commands) == {"init", "lint", "test", "sync", "done"}  # type: ignore[attr-defined]
 
 
 def test_lint_passes_on_the_demo(chdir_root: Path) -> None:
@@ -50,18 +51,10 @@ def test_lint_can_select_a_single_gate(chdir_root: Path) -> None:
     assert {r["gate_id"] for r in json.loads(result.output)["results"]} == {"sla.budget"}
 
 
-def test_lint_runs_the_review_stub_when_the_pipeline_has_it(chdir_root: Path) -> None:
-    sub(
-        chdir_root,
-        "factory.yaml",
-        "    fast: [static, policy]\n",
-        "    fast: [static, policy, review]\n",
-    )
+def test_given_a_review_gate_when_linting_then_the_stub_is_left_to_done(chdir_root: Path) -> None:
     result = invoke("lint", "customer_intel", "--gate", "review.semantic", "--format", "json")
     assert result.exit_code == 0, result.output
-    [gate] = json.loads(result.output)["results"]
-    assert gate["status"] == "skipped"
-    assert "stub" in gate["findings"][0]["message"]
+    assert json.loads(result.output)["results"] == []
 
 
 def test_lint_fix_rewrites_style_findings(chdir_root: Path) -> None:
@@ -168,6 +161,15 @@ def test_sync_updates_the_contract_and_keeps_hand_written_text(chdir_root: Path)
     assert checks
 
 
+def publish(root: Path, model: str) -> None:
+    """Declare a model as an output by hand, as the template's contract.yaml comment says."""
+    yaml_edit(
+        root,
+        f"{CI}/contract.yaml",
+        lambda d: d["outputs"].__setitem__(model, {"description": "", "grain": [], "columns": []}),
+    )
+
+
 def test_sync_can_publish_a_new_output(chdir_root: Path) -> None:
     add_model(
         chdir_root,
@@ -175,7 +177,8 @@ def test_sync_can_publish_a_new_output(chdir_root: Path) -> None:
         "fresh",
         "SELECT customer_id, CAST(state AS VARCHAR) AS state FROM source.core.customers",
     )
-    invoke("sync", "customer_intel", "--output", "fresh")
+    publish(chdir_root, "fresh")
+    invoke("sync", "customer_intel")
     assert "fresh:" in (chdir_root / CI / "contract.yaml").read_text()
 
 
@@ -186,7 +189,8 @@ def test_sync_writes_unknown_where_a_type_cannot_be_proven(chdir_root: Path) -> 
         "fresh",
         "SELECT customer_id, upper(state) AS shout FROM source.core.customers",
     )
-    invoke("sync", "customer_intel", "--output", "fresh")
+    publish(chdir_root, "fresh")
+    invoke("sync", "customer_intel")
     contract = yaml.safe_load((chdir_root / CI / "contract.yaml").read_text())
     types = {c["name"]: c["type"] for c in contract["outputs"]["fresh"]["columns"]}
     assert types["shout"] in {"UNKNOWN", "VARCHAR"}
@@ -405,9 +409,13 @@ def test_junit_report_is_valid_xml_with_failures(chdir_root: Path) -> None:
 
 
 def test_junit_marks_the_review_stub_as_skipped(chdir_root: Path) -> None:
-    sub(chdir_root, "factory.yaml", "fast: [static, policy]", "fast: [static, policy, review]")
-    result = invoke("lint", "customer_intel", "--format", "junit")
-    root = ET.fromstring(result.output)
+    from dpf.plugins.bridge import run_summary
+    from dpf.reporters import junit_report
+
+    run = run_pipeline(
+        load(chdir_root), ["customer_intel"], skip_uses=frozenset({"runtime.duckdb"})
+    )
+    root = ET.fromstring(junit_report(run_summary(run)))
     skipped = [c.get("name") for c in root.iter("testcase") if c.find("skipped") is not None]
     assert "review.semantic" in skipped
 
