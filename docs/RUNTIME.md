@@ -28,6 +28,7 @@ but an ERROR check returned rows, so nothing was published.
 
 One CSV per source table at `fixtures/<catalog>/<table>.csv` (change the root with `fixtures_dir`
 in `factory.yaml`). Sources are shared between products, so fixtures live with the catalogs.
+`dpf init` in a new project writes `fixtures/example/orders.csv` for its example catalog.
 
 - The header names catalog columns; omitted columns are NULL; unknown columns are an error.
 - An empty cell is NULL. A single space is a blank string.

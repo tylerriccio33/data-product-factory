@@ -25,7 +25,8 @@ Inner loop:
 
 Authoring a product:
 
-1. `dpf init <p>` creates `models/<p>.sql` (a placeholder) and a `contract.yaml` with output `<p>`.
+1. `dpf init <p>` creates `models/<p>.sql` (a placeholder) and a `contract.yaml` with output `<p>`;
+   in a new project it also writes an example source catalog `example.orders` and its fixture.
    Write the model SELECT in `products/<p>/models/<name>.sql`. Use logical names only:
    `source.<catalog>.<table>`, `product.<product>.<output>`, sibling model names, `dpf_as_of()` for
    time. Declare every source and product in `product.yaml` `consumes`.
@@ -41,9 +42,9 @@ Authoring a product:
 Rules:
 
 - Never edit generated bundles under `target/`. Change the source and run `dpf sync`.
-- A waiver in `products/<p>/waivers.yaml` needs `rule`, `owner`, `reason` (15+ characters), and
-  `expires`. Add one only when the finding is accepted by the named owner, and say so to the user.
-  Prefer fixing the finding. Expired waivers are errors.
+- There is no way to accept a finding: fix it. If a rule is wrong for the product, tell the user.
+- Replace every `TODO(dpf)` the scaffold left (product.yaml, contract.yaml, the README, and the
+  example catalog at `catalogs/example.yaml` with its fixture); each is a `DOC006` error.
 - Don't silence a rule with `severity` or `allow_failure` in `factory.yaml` to get a green run.
 - Exit codes: 0 clean, 1 findings to fix, 2 usage or config error (read the `error:` line),
   4 (`dpf test` only) a check failed so nothing was published.

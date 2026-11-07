@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from datetime import date, timedelta
+from datetime import timedelta
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator
@@ -180,15 +180,6 @@ class SlaSpec(Strict):
 class Contract(Strict):
     outputs: dict[str, ContractOutput]
     sla: SlaSpec
-
-
-class Waiver(Strict):
-    rule: str
-    reason: Annotated[str, Field(min_length=15)]
-    owner: str
-    expires: date
-    # Optional substring of the finding's message, for narrowing the waiver.
-    match: str | None = None
 
 
 # --- Factory configuration -----------------------------------------------------------------

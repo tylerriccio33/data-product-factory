@@ -53,10 +53,11 @@ SELECT
     o.customer_id,
     COUNT(*) AS order_count,
     SUM(o.amount) AS revenue
-FROM source.shop.orders AS o
+FROM source.example.orders AS o
 GROUP BY o.customer_id
 """
 CATALOG = """\
+# The real catalog, replacing the scaffolded example.
 tables:
   orders:
     physical: lake.shop.orders
@@ -68,13 +69,32 @@ tables:
       - {name: customer_id, type: BIGINT, nullable: false, description: Who placed the order.}
       - {name: amount, type: "DECIMAL(18, 2)", nullable: false, description: Order total in USD.}
 """
-FIXTURE = "order_id,customer_id,amount\n1,10,5.00\n2,10,7.50\n3,11,3.25\n"
+README = """\
+# demo_product
+
+## Purpose
+
+Orders and revenue per customer, for analysts.
+
+## Grain
+
+One row per customer.
+
+## Usage
+
+Query `demo_product` by customer_id.
+
+## Limitations
+
+Cancelled orders are not excluded yet. TODO: add refunds in a later version.
+"""
 
 
 def _fill_docs(root: Path) -> None:
     product = root / "products" / "demo_product"
 
     def product_yaml(document: dict) -> None:
+        document["owner"] = "orders-team@example.com"
         document["domain"] = "retail"
         document["description"] = "Orders and revenue per customer, for analysts."
         document["use_cases"] = [
@@ -88,6 +108,7 @@ def _fill_docs(root: Path) -> None:
         for item in output["columns"]:
             item["description"] = item["description"] or f"The {item['name']} of the customer."
 
+    write(root, "products/demo_product/docs/README.md", README)
     yaml_edit(root, str(product.relative_to(root) / "product.yaml"), product_yaml)
     yaml_edit(root, str(product.relative_to(root) / "contract.yaml"), contract)
 
@@ -96,16 +117,10 @@ def _act(root: Path, text: str) -> None:
     """Do what a `Next:` line says, and nothing else."""
     if "replace the placeholder" in text:
         write(root, "products/demo_product/models/demo_product.sql", SQL)
-    elif "catalogs/shop.yaml" in text:
-        write(root, "catalogs/shop.yaml", CATALOG)
-        sub(
-            root,
-            "factory.yaml",
-            "catalogs: {}",
-            "catalogs:\n  shop: {adapter: yaml, path: catalogs/shop.yaml}",
-        )
+    elif "catalogs/example.yaml" in text:
+        write(root, "catalogs/example.yaml", CATALOG)
     elif "consumes.sources" in text:
-        sub(root, "products/demo_product/product.yaml", "sources: []", "sources: [shop.orders]")
+        sub(root, "products/demo_product/product.yaml", "sources: []", "sources: [example.orders]")
     elif "CAST(" in text:
         sub(
             root,
@@ -119,8 +134,6 @@ def _act(root: Path, text: str) -> None:
         invoke("lint", "demo_product", "--fix")
     elif "DOC00" in text:
         _fill_docs(root)
-    elif text.startswith("add fixtures/shop/orders.csv"):
-        write(root, "fixtures/shop/orders.csv", FIXTURE)
     else:
         pytest.fail(f"The checklist asked for something the walk can't do: {text}")
 
@@ -152,6 +165,9 @@ def test_given_a_new_product_when_following_only_next_then_done_ends_at_exit_zer
     assert len(set(seen)) >= 6
     assert seen[0].startswith("edit products/demo_product/models/demo_product.sql")
     assert any("--fix" in s for s in seen)
+    assert any(
+        "catalogs/example.yaml" in s for s in seen
+    )  # the scaffolded example must be replaced
 
 
 # --- Items: every one can be open and closed --------------------------------------------------
@@ -358,15 +374,6 @@ def test_given_many_findings_when_running_done_then_the_list_is_capped_with_a_po
         )
     output = invoke("done", "customer_intel").output
     assert re.search(r"\+\d+ more; run `dpf lint customer_intel`", output)
-
-
-def test_given_a_waived_finding_when_running_done_then_it_shows_and_does_not_block(
-    synced: Path,
-) -> None:
-    result = invoke("done", "customer_intel")
-    assert result.exit_code == 0
-    assert "1 waived" in result.output
-    assert "waived: privacy-office@examplebank.test" in result.output
 
 
 def test_given_a_finding_when_running_done_then_it_has_file_line_rule_message_and_fix(

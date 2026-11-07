@@ -13,7 +13,9 @@ checks statically.
 
 1. `dpf init <name>` (name is `[a-z][a-z0-9_]*`). It creates `products/<name>/` with
    `product.yaml`, `contract.yaml` (output `<name>`), `docs/README.md`, and a placeholder
-   `models/<name>.sql`.
+   `models/<name>.sql`. Everything the template fills is marked `TODO(dpf)`; each one left is a
+   `DOC006` error. A new project also gets an example catalog (`catalogs/example.yaml`) and fixture
+   to replace with the real ones.
 2. Run `dpf done` and do what its `Next:` line says; repeat. The rest of this page is the detail.
 3. Edit `product.yaml`: owner, domain, description, tags, at least 2 real `use_cases`, and
    `consumes`: sources as `<catalog>.<table>` (see `catalogs/<catalog>.yaml`), products by name.
@@ -42,7 +44,7 @@ checks statically.
    can't know it, `checks` (`accepted_values`, `range`, `references`), custom checks, `min_rows`,
    `table` layout, and `sla` (`freshness` must be at least the build `schedule`).
 3. Don't weaken a classification that lineage raised (`LINEAGE001`). If a derived column is
-   genuinely safe, that needs a waiver approved by a named owner; ask the user.
+   genuinely safe, it still has to be classified to match; tell the user.
 
 ## Docs
 
@@ -57,12 +59,6 @@ the contract.
    `fixtures/`), and the bundle check. Do not edit anything in `target/`.
 2. `dpf test <product>` shows sample rows for a failed check (exit 4 means an ERROR check returned
    rows). `dpf done <product> --diff` suggests the version bump for a contract change.
-
-## Waivers
-
-Only with the user's agreement. `products/<product>/waivers.yaml` entries need `rule`, `owner`,
-`reason` (15+ characters), `expires` (YYYY-MM-DD), and optionally `match` (substring of the
-message). Prefer fixing the finding.
 
 ## Report
 

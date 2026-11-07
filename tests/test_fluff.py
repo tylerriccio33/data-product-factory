@@ -61,23 +61,6 @@ def test_given_logical_names_and_dpf_as_of_when_linted_then_the_parser_accepts_t
     assert lint_sql(config, sql, "m.sql") == []
 
 
-def test_given_a_waiver_when_a_style_finding_fires_then_it_is_waived_and_the_gate_passes(
-    root: Path,
-) -> None:
-    sub(root, f"{CI}/models/case_rollup.sql", "FROM stg_cases", "FROM  stg_cases")
-    waivers = (root / CI / "waivers.yaml").read_text()
-    write(
-        root,
-        f"{CI}/waivers.yaml",
-        waivers
-        + "- rule: FLUFF.LT01\n  match: case_rollup\n  reason: Legacy spacing kept for a diff.\n"
-        "  owner: someone@examplebank.test\n  expires: 2030-01-01\n",
-    )
-    run = fast(root)
-    assert _gate(run).status is Status.PASSED
-    assert findings_of(run, "FLUFF.LT01")[0].waived_by
-
-
 def test_given_a_severity_override_when_a_style_finding_fires_then_it_only_warns(
     root: Path,
 ) -> None:

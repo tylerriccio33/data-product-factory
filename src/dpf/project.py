@@ -5,7 +5,7 @@ Malformed products never raise: they become findings, so one run can report ever
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
 from typing import Any
@@ -22,11 +22,8 @@ from dpf.models import (
     ProductSpec,
     SourceCatalog,
     SourceTable,
-    Waiver,
 )
 from dpf.plugins.registry import Registry, load_registry
-
-WAIVERS_FILE = "waivers.yaml"
 
 
 @dataclass(frozen=True)
@@ -45,19 +42,14 @@ class Product:
     contract: Contract
     models: dict[str, ModelFile]
     readme: str | None
-    waivers: list[Waiver] = field(default_factory=list)
 
     @property
     def directory(self) -> Path:
         return self.root / self.rel_dir
 
     def source_files(self) -> list[Path]:
-        """Files that define the product. Waivers sit on top and are excluded."""
-        return sorted(
-            path
-            for path in self.directory.rglob("*")
-            if path.is_file() and path.name != WAIVERS_FILE
-        )
+        """Files that define the product."""
+        return sorted(path for path in self.directory.rglob("*") if path.is_file())
 
 
 def _load_yaml(path: Path) -> Any:
@@ -118,16 +110,6 @@ def _load_product(directory: Path, root: Path, findings: list[Finding]) -> Produ
     spec = _parse(ProductSpec, directory / "product.yaml", root, findings)
     contract = _parse(Contract, directory / "contract.yaml", root, findings)
 
-    waivers: list[Waiver] = []
-    waiver_path = directory / WAIVERS_FILE
-    if waiver_path.is_file():
-        for index, raw in enumerate(_load_yaml(waiver_path) or []):
-            try:
-                waivers.append(Waiver.model_validate(raw))
-            except ValidationError as exc:
-                rel = waiver_path.relative_to(root).as_posix()
-                findings.extend(_pydantic_findings(exc, f"{rel}#{index}"))
-
     if spec is None or contract is None:
         return None
     if spec.name != directory.name:
@@ -154,7 +136,6 @@ def _load_product(directory: Path, root: Path, findings: list[Finding]) -> Produ
         contract=contract,
         models=models,
         readme=readme_path.read_text() if readme_path.is_file() else None,
-        waivers=waivers,
     )
 
 

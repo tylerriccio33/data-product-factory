@@ -515,7 +515,7 @@ CASES = [
         note="unnest",
     ),
     Case(
-        "LINEAGE001",
+        "LINEAGE003",
         _leak(
             "SELECT customer_id AS k, CAST(age_band AS VARCHAR) AS x "
             "FROM product.customer_intel.customer_profile",
@@ -525,8 +525,13 @@ CASES = [
     ),
     Case(
         "LINEAGE001",
-        lambda root: remove(root, f"{CI}/waivers.yaml"),
-        note="age-band-waiver-removed",
+        lambda root: sub(
+            root,
+            f"{CI}/contract.yaml",
+            "classification: pii\n    - name: tenure_days",
+            "classification: confidential\n    - name: tenure_days",
+        ),
+        note="age-band-downgraded",
     ),
     Case(
         "LINEAGE002",

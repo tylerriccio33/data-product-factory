@@ -77,6 +77,8 @@ def init(
 ) -> None:
     """Set up the project and its first product, or add a product to the project in the cwd.
 
+    A new project also gets an example source catalog and fixture to replace with real ones.
+
     With --plugin, write a plugin with a working lint rule and say how to enable it.
     """
     cwd = Path.cwd()
@@ -95,6 +97,7 @@ def init(
         scaffold.init_project(cwd, cwd.name)
         directory = scaffold.new_product(cwd / "products", name)
         typer.echo(f"Created factory project {cwd.name!r} in {cwd}")
+        typer.echo("Created an example source catalog: catalogs/example.yaml, fixtures/example/")
     typer.echo(f"Created {directory}")
     model = os.path.relpath(directory / "models" / f"{name}.sql", cwd)
     typer.echo(f"Edit {model}, then run `dpf done` to see what is left.")

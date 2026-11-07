@@ -35,7 +35,6 @@ from dpf.plugins.views import (
     SourceInfo,
     StreamInfo,
     UseCaseInfo,
-    WaiverInfo,
 )
 
 if TYPE_CHECKING:
@@ -235,9 +234,6 @@ def _product_info(
         use_cases=tuple(UseCaseInfo(u.name, u.consumer, u.description) for u in spec.use_cases),
         rel_dir=product.rel_dir,
         readme=product.readme,
-        waivers=tuple(
-            WaiverInfo(w.rule, w.reason, w.owner, w.expires, w.match) for w in product.waivers
-        ),
         outputs=_freeze({n: _output_info(n, o) for n, o in product.contract.outputs.items()}),
         sla=SlaInfo(product.contract.sla.freshness, product.contract.sla.schedule),
         models=_freeze(

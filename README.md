@@ -62,7 +62,7 @@ Starting a new project:
 
 ```bash
 mkdir shop && cd shop
-uv run dpf init orders                 # factory.yaml, products/orders/ with a first model and output
+uv run dpf init orders                 # factory.yaml, an example catalog and fixture, products/orders/ with a first model
 uv run dpf done                        # Next: edit products/orders/models/orders.sql ...
 # keep doing what `Next:` says until it prints `orders: done`
 uv run dpf init returns                # later: another product template
@@ -84,7 +84,6 @@ products/<product>/
   contract.yaml                 outputs (grain, columns, types, classification, checks) and sla
   models/*.sql                  one SELECT per file; the file name is the model name
   docs/README.md                Purpose, Grain, Usage, Limitations; SQL examples are checked
-  waivers.yaml                  optional: accepted findings, each with owner, reason, expiry
 target/<env>/<product>/         generated bundles (gitignored)
 ```
 
@@ -95,9 +94,11 @@ target/<env>/<product>/         generated bundles (gitignored)
   A type that can't be inferred is written as `UNKNOWN`: cast the expression in the SQL. It then
   writes the bundle. `--check` writes nothing and exits 1 if the contract or any bundle is stale or
   was edited by hand.
-- Waivers: `rule`, `reason` (15+ characters), `owner`, `expires`, optional `match` (a substring of
-  the finding's message). Expired waivers are errors (`WAIVER001`); unused ones warn (`WAIVER002`,
-  only reported when no gate was skipped with `-g` or blocked).
+- There is no way to accept a finding: fix it. A pipeline gate can change a rule's severity in
+  `factory.yaml`.
+- `dpf init` fills `product.yaml`, `contract.yaml` and the README with `TODO(dpf)` text, and a new
+  project gets an example catalog and fixture. Every leftover marker is an error (`DOC006`), and
+  so is consuming the example catalog, so `dpf done` stays open until they are real.
 - `version` is semver. It appears in the manifest, `catalog.json`, the bundle banner, and the
   README.
 
@@ -128,7 +129,7 @@ Physical names come from the catalog (`physical: lake.core.customers`) and the e
 | `03_checks.sql` | Audits generated from the contract: row count, grain uniqueness, not-null, accepted values, ranges, references, freshness, custom checks. Each statement returns violating rows. A `-- @check {json}` line precedes each one. |
 | `04_publish.sql` | Promotes staging to the published schema, adds table and column comments, drops staging. |
 | `monitors.sql`, `monitors.json` | SLA monitors from the contract: Trino queries (one row, alert when `breached`) and a tool-neutral list with id, product, output, query, threshold, severity, owner, schedule. |
-| `pii_lineage.json` | Every sensitive output column, the tagged source columns behind it, the path through models and products, direct or indirect, and any waiver. |
+| `pii_lineage.json` | Every sensitive output column, the tagged source columns behind it, the path through models and products, direct or indirect. |
 | `manifest.json` | Product, version, env, generator version, input hash, and a SHA-256 of every other file. |
 | `catalog.json` | Machine-readable description of the product: outputs, columns, lineage, consumers. |
 | `README.md` | Human-readable summary generated from the product. |

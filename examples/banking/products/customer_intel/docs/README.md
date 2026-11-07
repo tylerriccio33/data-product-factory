@@ -33,5 +33,5 @@ measured back from the build's logical clock, not from when you query the table.
 
 - Pending and reversed transactions are excluded, so very recent spend is understated.
 - Cases with a blank customer reference can't be attributed and don't count as complaints.
-- `customer_profile.age_band` is confidential and must not be used in credit decisions.
+- `customer_profile.age_band` is derived from date of birth, so it is pii, and must not be used in credit decisions.
 - Balances reflect the nightly core load, while activity columns are fresher.

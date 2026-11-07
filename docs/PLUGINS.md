@@ -69,7 +69,7 @@ Everything below is covered by `API_VERSION`; the sqlglot tree in `model.ast` is
 | Type | What it gives you |
 | --- | --- |
 | `ProjectInfo` (`ctx.project`) | `root`, `products` (all of them, built on first access), `product(name)`, `topo_order`, `upstream(name)`, `consumers(name)`, `closure(name)`, `environments` (`EnvironmentInfo`), `catalogs` (`CatalogInfo`, all source tables), `source("catalog.table")`, `default_env`, `read_text(relpath)`, `list_files(glob)` |
-| `ProductInfo` | `name`, `version`, `owner`, `domain`, `description`, `tags`, `use_cases`, `rel_dir`, `readme`, `waivers`, `outputs`, `sla`, `models`, `consumed_sources`, `consumed_products`, `lineage` (terminal), `grain_proofs`, `pii_report()`, `plan(env=None)` |
+| `ProductInfo` | `name`, `version`, `owner`, `domain`, `description`, `tags`, `use_cases`, `rel_dir`, `readme`, `outputs`, `sla`, `models`, `consumed_sources`, `consumed_products`, `lineage` (terminal), `grain_proofs`, `pii_report()`, `plan(env=None)` |
 | `OutputInfo` / `ColumnInfo` / `CustomCheckInfo` | The full contract: `grain`, `min_rows`, table layout (`partitioning`, `sorted_by`, `format`), custom checks; per column `type`, `nullable`, `classification`, `description`, `accepted_values`, `min`, `max`, `references` |
 | `ModelInfo` | `name`, `path`, `sql` (exactly as written, comments included), `lines`, `ast` (a copy), `refs`, `columns`, `types` (inferred), `lineage` (direct), `row_influence`, `keys` (provable unique column sets), `comments`, `grep(regex)`, `rendered_sql(env=None)` |
 | `PlanInfo` (`ctx.plan()`) | `env`, `models` (in build order, each with `rendered_sql`), `setup_statements`, `build_statements`, `publish_statements`, `checks`, `core_files` (`01_`-`04_`), and name resolution: `published_name`, `staging_name`, `intermediate_name`, `source_name` |
@@ -330,7 +330,7 @@ skipped result (`REVIEW001`, info). It never passes and never fails a run; `dpf 
 ## How `dpf done` groups gates
 
 `dpf done` turns gate results into a checklist. `sql.lint`, `sql.fluff`, `grain.proof`,
-`contract.schema`, `contract.consumers` and waivers are "Lint clean"; `docs.*` is "Docs complete";
+`contract.schema`, and `contract.consumers` are "Lint clean"; `docs.*` is "Docs complete";
 `lineage.policy` is "PII classified"; `sla.budget` is "SLA and monitors"; `codegen.verify` is
 "Bundle up to date". Every other gate, including plugin and `command` gates, is "Custom rules", so
 a plugin gate never disappears from the checklist. A gate that crashes is an open item. Give each

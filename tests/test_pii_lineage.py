@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
-from support import AS, CI, add_model, copy_demo, load
+from support import AS, CI, add_model, copy_demo, load, sub
 
 from dpf.pii import DIRECT, INDIRECT, Tracer, pii_report
 from dpf.sql.analysis import ProjectAnalysis
@@ -230,14 +230,19 @@ def test_givenDemo_whenReported_thenEveryTaggedColumnIsAccountedFor(project) -> 
     assert by_column["customer_profile", "email"]["status"] == "ok"
     assert by_column["customer_profile", "full_name"]["status"] == "ok"
     age = by_column["customer_profile", "age_band"]
-    assert age["status"] == "waived"
-    assert age["findings"][0]["waiver"]["owner"] == "privacy-office@examplebank.test"
+    assert age["status"] == "ok"
+    assert age["classification"] == "pii"
     assert age["sources"][0]["source"] == "source.core.customers.date_of_birth"
     assert report["summary"]["violation"] == 0
 
 
-def test_givenWaiverRemoved_whenReported_thenAgeBandIsAViolation(root: Path) -> None:
-    (root / CI / "waivers.yaml").write_text("[]\n")
+def test_givenAgeBandDowngraded_whenReported_thenItIsAViolationWithNoWayOut(root: Path) -> None:
+    sub(
+        root,
+        f"{CI}/contract.yaml",
+        "classification: pii\n    - name: tenure_days",
+        "classification: confidential\n    - name: tenure_days",
+    )
     project = load(root)
     report = pii_report(project, ProjectAnalysis(project), project.products["customer_intel"])
     age = next(c for c in report["columns"] if c["column"] == "age_band")

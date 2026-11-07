@@ -13,7 +13,6 @@ import shutil
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -55,7 +54,6 @@ _GROUP = {
     "grain.proof": "lint_clean",
     "contract.schema": "lint_clean",
     "contract.consumers": "lint_clean",
-    "waivers": "lint_clean",
     "docs.coverage": "docs_complete",
     "docs.examples": "docs_complete",
     "lineage.policy": "pii_classified",
@@ -87,23 +85,17 @@ class Item:
 
     @property
     def blocking(self) -> list[Finding]:
-        return [f for f in self.findings if f.severity is Severity.ERROR and not f.waived_by]
+        return [f for f in self.findings if f.severity is Severity.ERROR]
 
     @property
     def warnings(self) -> list[Finding]:
-        return [f for f in self.findings if f.severity is Severity.WARNING and not f.waived_by]
-
-    @property
-    def waived(self) -> list[Finding]:
-        return [f for f in self.findings if f.waived_by]
+        return [f for f in self.findings if f.severity is Severity.WARNING]
 
     def counts(self) -> str:
         parts = []
         for count, noun in ((len(self.blocking), "error"), (len(self.warnings), "warning")):
             if count:
                 parts.append(f"{count} {noun}{'s' if count != 1 else ''}")
-        if self.waived:
-            parts.append(f"{len(self.waived)} waived")
         return ", ".join(parts)
 
     def to_dict(self) -> dict[str, Any]:
@@ -116,7 +108,6 @@ class Item:
             "next": self.next,
             "errors": len(self.blocking),
             "warnings": len(self.warnings),
-            "waived": len(self.waived),
             "findings": [f.model_dump(mode="json") for f in self.findings],
         }
 
@@ -201,8 +192,6 @@ def _explain(project: Project, finding: Finding) -> Finding:
 
 
 def _rank(finding: Finding) -> int:
-    if finding.waived_by:
-        return 2
     return 0 if finding.severity is Severity.ERROR else 1
 
 
@@ -355,9 +344,7 @@ def _contract_item(
     return Item("contract_in_sync", DONE, detail)
 
 
-def _tests_item(
-    project: Project, analysis: ProjectAnalysis, product: Product, env: str, today: date
-) -> Item:
+def _tests_item(project: Project, analysis: ProjectAnalysis, product: Product, env: str) -> Item:
     from dpf.runtime.runner import run_on_duckdb
 
     name = product.name
@@ -392,7 +379,7 @@ def _tests_item(
         for i in [*report.issues, *(i for p in report.products for i in p.issues)]
         if i.product == name or i in report.issues
     ]
-    applied, _ = apply_policy(raw, GateConfig(uses="runtime.duckdb"), product, today)
+    applied = apply_policy(raw, GateConfig(uses="runtime.duckdb"))
     findings = sorted((_explain(project, f) for f in applied), key=_rank)
     item = Item("tests_pass", DONE, findings=findings, more=more)
     if report.exit_code == 0:
@@ -424,7 +411,6 @@ def _checklist_for(
     run: PipelineRun,
     name: str,
     env: str,
-    today: date,
     bundles: dict[str, list[str] | Exception],
 ) -> ProductChecklist:
     product = project.products[name]
@@ -468,7 +454,7 @@ def _checklist_for(
         if stuck is not None:
             items["tests_pass"] = Item("tests_pass", BLOCKED, blocked_by=_root(stuck))
         else:
-            items["tests_pass"] = _tests_item(project, analysis, product, env, today)
+            items["tests_pass"] = _tests_item(project, analysis, product, env)
         items["bundle_current"] = _bundle_item(
             product, bundles[name], items["bundle_current"], stuck
         )
@@ -577,8 +563,7 @@ def build_checklist(project: Project, names: list[str], env: str | None) -> Chec
     bundles = _bundle_states(project, names, env_name)
     with _target_untouched(project, names, env_name):
         run = run_pipeline(project, names, env_name, None, DONE_SKIPS)
-    today = date.today()
-    return Checklist([_checklist_for(project, run, n, env_name, today, bundles) for n in names])
+    return Checklist([_checklist_for(project, run, n, env_name, bundles) for n in names])
 
 
 # --- Text -------------------------------------------------------------------------------------
@@ -591,9 +576,7 @@ def _finding_lines(item: Item, findings: list[Finding], indent: str) -> list[str
         where = _location(finding) or finding.file or ""
         head = f"{where} {finding.rule}" if where else finding.rule
         lines.append(f"{indent}{head}  {finding.message}")
-        if finding.waived_by:
-            lines.append(f"{indent}  waived: {finding.waived_by}")
-        elif finding.hint and finding.hint != last_hint:
+        if finding.hint and finding.hint != last_hint:
             lines.append(f"{indent}  fix: {finding.hint}")
             last_hint = finding.hint
     extra = len(findings) - MAX_SHOWN
@@ -619,7 +602,7 @@ def render(checklist: Checklist) -> str:
             lines.append(f"{product.product}: {product.done} of {len(product.counted)} done")
             lines.append("")
         for item in product.items:
-            shown = item.findings if item.status == OPEN else [*item.warnings, *item.waived]
+            shown = item.findings if item.status == OPEN else item.warnings
             if product.complete and not shown:
                 continue
             if product.complete:

@@ -91,4 +91,4 @@ def findings_of(run: PipelineRun, rule: str) -> list[Finding]:
 
 
 def errors(run: PipelineRun) -> list[Finding]:
-    return [f for f in all_findings(run) if f.severity is Severity.ERROR and not f.waived_by]
+    return [f for f in all_findings(run) if f.severity is Severity.ERROR]

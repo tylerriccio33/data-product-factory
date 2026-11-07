@@ -59,11 +59,6 @@ def test_product_cycle_is_load005(root: Path) -> None:
     assert "attrition_signals" in cycles[0].message
 
 
-def test_malformed_waiver_is_a_load_finding(root: Path) -> None:
-    write(root, f"{CI}/waivers.yaml", "- rule: LINEAGE001\n  reason: too short\n")
-    assert "LOAD002" in _load_rules(root)
-
-
 def test_every_malformed_product_is_reported_in_one_run(root: Path) -> None:
     remove(root, f"{CI}/contract.yaml")
     sub(root, f"{AS}/product.yaml", "name: attrition_signals", "name: nope")

@@ -1,4 +1,4 @@
-"""Runs configured gates over products: planning, waivers, and final status."""
+"""Runs configured gates over products: planning, severity overrides, and final status."""
 
 from __future__ import annotations
 
@@ -6,13 +6,12 @@ import json
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import date
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
 from dpf.errors import ConfigError
-from dpf.findings import Finding, GateKind, GateOutcome, GateResult, Severity, Status
+from dpf.findings import Finding, GateOutcome, GateResult, Severity, Status
 from dpf.models import GateConfig, PipelineConfig, StageConfig
 from dpf.plugins.api import CoreGateContext, Gate, PipelineEvent
 from dpf.plugins.bridge import gate_context, run_summary
@@ -23,8 +22,6 @@ from dpf.sql.analysis import ProductAnalysis, ProjectAnalysis
 # `dpf lint` is static: the DuckDB runtime and the agent-review stub run only under `dpf done`
 # (the runtime through `dpf test`'s own code path) and `dpf test`.
 LINT_SKIPS = frozenset({"runtime.duckdb", "review.agent"})
-# Rules of the skipped gate types, so an unused waiver for one is not audited by a run without it.
-UNAUDITED_PREFIXES = ("RUNTIME", "REVIEW")
 
 
 def default_pipeline() -> PipelineConfig:
@@ -107,40 +104,25 @@ def _normalize(outcome: GateOutcome | Iterable[Finding]) -> GateOutcome:
     return GateOutcome(findings=list(outcome))
 
 
-def apply_policy(
-    findings: list[Finding], config: GateConfig, product: Product, today: date
-) -> tuple[list[Finding], set[int]]:
-    """Severity overrides and waivers are applied to a gate's raw findings."""
-    used: set[int] = set()
+def apply_policy(findings: list[Finding], config: GateConfig) -> list[Finding]:
+    """Severity overrides are applied to a gate's raw findings."""
     output: list[Finding] = []
     for finding in findings:
-        current = finding
-        override = config.severity.get(current.rule)
+        override = config.severity.get(finding.rule)
         if override is not None:
-            current = current.model_copy(update={"severity": override})
-        for index, waiver in enumerate(product.waivers):
-            if waiver.rule != current.rule or waiver.expires < today:
-                continue
-            if waiver.match and waiver.match not in current.message:
-                continue
-            current = current.model_copy(
-                update={"waived_by": f"{waiver.owner}: {waiver.reason} (until {waiver.expires})"}
-            )
-            used.add(index)
-            break
-        output.append(current)
-    return output, used
+            finding = finding.model_copy(update={"severity": override})
+        output.append(finding)
+    return output
 
 
 def status_from(outcome: GateOutcome, findings: list[Finding]) -> Status:
     if outcome.status is Status.ERRORED:
         return Status.ERRORED
     if outcome.status is not None and outcome.status is not Status.FAILED:
-        unwaived_errors = [f for f in findings if f.severity is Severity.ERROR and not f.waived_by]
-        if unwaived_errors:
+        if any(f.severity is Severity.ERROR for f in findings):
             return Status.FAILED
         return outcome.status
-    failed = any(f.severity is Severity.ERROR and not f.waived_by for f in findings)
+    failed = any(f.severity is Severity.ERROR for f in findings)
     return Status.FAILED if failed else Status.PASSED
 
 
@@ -231,7 +213,6 @@ def run_pipeline(
 
     registry = project.registry
     analysis = ProjectAnalysis(project)
-    today = date.today()
     selected = products or project.topo_order
     for name in selected:
         if name not in project.products:
@@ -241,7 +222,6 @@ def run_pipeline(
         product = project.products[name]
         product_analysis = analysis.of(name)
         statuses: dict[str, Status] = {}
-        used_waivers: set[int] = set()
         halted_stage: str | None = None
         for planned in plan:
             config = planned.config
@@ -271,8 +251,7 @@ def run_pipeline(
             else:
                 ctx = _context(project, product, product_analysis, analysis, planned, env_name)
                 result, outcome = _run_gate(planned, ctx)
-                findings, used = apply_policy(outcome.findings, config, product, today)
-                used_waivers |= used
+                findings = apply_policy(outcome.findings, config)
                 result.findings = findings
                 result.status = status_from(outcome, findings)
                 if config.allow_failure and result.status is Status.FAILED:
@@ -290,61 +269,8 @@ def run_pipeline(
                 not planned.stage.continue_on_failure
             ):
                 halted_stage = planned.stage.name
-        run.results.extend(
-            _waiver_result(
-                product,
-                used_waivers,
-                today,
-                audit_unused=only_gates is None
-                and not any(
-                    r.status in {Status.BLOCKED, Status.ERRORED} for r in run.for_product(name)
-                ),
-            )
-        )
     run.warnings.extend(registry.emit(PipelineEvent.PIPELINE_FINISHED, run_summary(run)))
     return run
-
-
-def _waiver_result(
-    product: Product, used: set[int], today: date, audit_unused: bool
-) -> list[GateResult]:
-    findings: list[Finding] = []
-    file = f"{product.rel_dir}/waivers.yaml"
-    for index, waiver in enumerate(product.waivers):
-        if waiver.expires < today:
-            findings.append(
-                Finding(
-                    rule="WAIVER001",
-                    severity=Severity.ERROR,
-                    message=f"Waiver for {waiver.rule} expired on {waiver.expires}",
-                    file=file,
-                    hint="Fix the underlying finding, or renew the waiver with its owner.",
-                )
-            )
-        elif index not in used and audit_unused and not waiver.rule.startswith(UNAUDITED_PREFIXES):
-            findings.append(
-                Finding(
-                    rule="WAIVER002",
-                    severity=Severity.WARNING,
-                    message=f"Waiver for {waiver.rule} no longer matches any finding",
-                    file=file,
-                    hint="Delete it, so it can't hide a future finding.",
-                )
-            )
-    if not findings:
-        return []
-    failed = any(f.severity is Severity.ERROR for f in findings)
-    return [
-        GateResult(
-            gate_id="waivers",
-            uses="waivers",
-            kind=GateKind.DETERMINISTIC,
-            product=product.name,
-            status=Status.FAILED if failed else Status.PASSED,
-            findings=findings,
-            stage="policy",
-        )
-    ]
 
 
 def as_json(run: RunSummary) -> str:

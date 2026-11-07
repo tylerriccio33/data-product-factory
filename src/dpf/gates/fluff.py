@@ -2,7 +2,7 @@
 
 sqlglot-based rules in `sql.lint` own semantics. This gate only owns layout, casing and naming
 style, on `products/<p>/models/*.sql`. It never sees generated bundles. Findings use the rule id
-`FLUFF.<sqlfluff code>`, e.g. `FLUFF.LT01`, so waivers and severity overrides address them
+`FLUFF.<sqlfluff code>`, e.g. `FLUFF.LT01`, so severity overrides address them
 like any other rule.
 """
 

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from support import AS, CI, add_model, load, sub, yaml_edit
+from support import CI, add_model, load, sub, yaml_edit
 from typer.testing import CliRunner
 
 from dpf import inspection
@@ -237,7 +237,7 @@ def test_every_builtin_rule_the_gates_emit_is_documented(chdir_root: Path) -> No
     for path in (Path(__file__).parent.parent / "src" / "dpf").rglob("*.py"):
         emitted |= set(
             re.findall(
-                r'"((?:SQL|SEM|TRINO|CONTRACT|CG|GRAIN|LINEAGE|SLA|DOC|CONSUMER|REVIEW|LOAD|EXT|WAIVER)\d{3})"',
+                r'"((?:SQL|SEM|TRINO|CONTRACT|CG|GRAIN|LINEAGE|SLA|DOC|CONSUMER|REVIEW|LOAD|EXT)\d{3})"',
                 path.read_text(),
             )
         )
@@ -374,7 +374,7 @@ def test_sarif_report_has_the_2_1_0_shape(chdir_root: Path) -> None:
     location = hit["locations"][0]["physicalLocation"]
     assert location["artifactLocation"]["uri"] == f"{CI}/models/eqnull.sql"
     assert location["region"]["startLine"] >= 1
-    # Waived findings and bookkeeping are not reported as alerts.
+    # Bookkeeping is not reported as an alert.
     assert not [r for r in run["results"] if r["ruleId"] in {"GATE001", "LINEAGE001"}]
 
 
@@ -442,9 +442,3 @@ def test_unknown_report_format_is_an_error(chdir_root: Path) -> None:
     result = invoke("lint", "--format", "pdf")
     assert result.exit_code != 0
     assert "Unknown reporter" in str(result.exception)
-
-
-def test_text_report_shows_waivers(chdir_root: Path) -> None:
-    second = invoke("lint")
-    assert "[waived]" in second.output
-    assert AS

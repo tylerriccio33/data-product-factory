@@ -43,11 +43,10 @@ class Finding(BaseModel):
     line: int | None = None
     column: int | None = None
     hint: str | None = None
-    waived_by: str | None = None
 
     @property
     def identity(self) -> str:
-        """Stable across line-number churn, so waivers survive unrelated edits."""
+        """Stable across line-number churn, so it survives unrelated edits."""
         return digest([self.rule, self.file, self.message])[:12]
 
 

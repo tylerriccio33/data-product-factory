@@ -4,7 +4,7 @@ Every finding carries a rule ID, with a summary and fix (plugins add their own).
 the built-in rules, taken from `RULE_DOCS` in `src/dpf/gates/lint_rules.py`, and the built-in gates.
 
 The "Emitted by" column is derived from the rule prefix and the gate sources. Severity can change
-per pipeline gate (`severity: {RULE: warning}`), and a waiver can silence a rule on one product.
+per pipeline gate (`severity: {RULE: warning}`).
 
 ## Gates
 
@@ -67,10 +67,10 @@ per pipeline gate (`severity: {RULE: warning}`), and a waiver can silence a rule
 | CONTRACT006 | contract.schema | A non-nullable column comes unprotected from the outer side of a join | Wrap it in COALESCE, or mark it nullable. |
 | CONTRACT007 | contract.schema | A custom check does not bind against the outputs |  |
 | GRAIN001 | grain.proof | The contract's grain could not be proven from the SQL | Aggregate before joining, or add a primary_key to the source catalog. |
-| LINEAGE001 | lineage.policy | A tagged source column reaches an output classified less sensitive than its tag | Set the classification to the tag, stop selecting the column, or waive with a reason. |
+| LINEAGE001 | lineage.policy | A tagged source column reaches an output classified less sensitive than its tag | Set the classification to the tag, or stop selecting the column. |
 | LINEAGE002 | lineage.policy | A column with a forbidden tag reaches an output |  |
 | LINEAGE003 | lineage.policy | A product weakens a pii or restricted classification from its upstream product |  |
-| LINEAGE004 | lineage.policy | A tagged source column only shapes rows (WHERE, JOIN, GROUP BY, HAVING): a warning | Confirm nothing can be inferred, or classify the output; a waiver records the decision. |
+| LINEAGE004 | lineage.policy | A tagged source column only shapes rows (WHERE, JOIN, GROUP BY, HAVING): a warning | Confirm nothing can be inferred, or classify the output. |
 | MON001 | codegen.verify | A contract SLA or source freshness promise has no generated monitor | Add `monitors` to `artifacts` in factory.yaml. |
 | SLA001 | sla.budget | The freshness SLA is shorter than the build schedule |  |
 | SLA002 | sla.budget | The freshness SLA cannot be met given its inputs |  |
@@ -80,6 +80,7 @@ per pipeline gate (`severity: {RULE: warning}`), and a waiver can silence a rule
 | DOC003 | docs.coverage | A column or output is undocumented |  |
 | DOC004 | docs.coverage | The README mentions a column that doesn't exist |  |
 | DOC005 | docs.coverage | Too few use cases are declared for this to be a data product |  |
+| DOC006 | docs.coverage | A `TODO(dpf)` scaffold placeholder is left in product.yaml, contract.yaml, the README, or an example catalog the product consumes | Replace it with real content; for the example catalog, write the real one. |
 | DOC010 | docs.examples | A SQL example in the README doesn't work |  |
 | CONSUMER002 | contract.consumers | A consumer reads a column this contract no longer offers |  |
 | REVIEW001 | review.agent | Agent reviews are not implemented: this step reported nothing |  |
@@ -103,8 +104,6 @@ per pipeline gate (`severity: {RULE: warning}`), and a waiver can silence a rule
 | RUNTIME005 | runtime.duckdb | A fixture is invalid or could not be loaded | Match the catalog's columns, types, and NOT NULLs. |
 | RUNTIME006 | runtime.duckdb | A check could not be transpiled or run, so it counts as failed | Fix the check SQL. |
 | RUNTIME007 | runtime.duckdb | A product was not run because an upstream product did not publish | Fix the upstream product first. |
-| WAIVER001 | pipeline (waiver audit) | A waiver has expired |  |
-| WAIVER002 | pipeline (waiver audit) | A waiver no longer matches any finding |  |
 
 ## Sensitivity propagation (lineage.policy)
 
@@ -117,14 +116,13 @@ restricted). Tags listed in the gate's `forbidden_tags` may not reach any output
 - **Direct** influence is a tagged column anywhere in the output's projection expression. A CASE
   condition counts as direct on purpose: a bucket or boolean of a tagged value still discloses
   something about it (`age_band` from `date_of_birth`). Violations are errors (`LINEAGE001`).
-  A downgrade is accepted only by a waiver with an owner and reason; waivers do not carry across
-  products, so a consumer that republishes a waived column needs its own.
+  There is no way to accept a downgrade: classify the column to match.
 - **Indirect** influence is a tagged column that only decides which rows exist or how they group
   (WHERE, JOIN ON, GROUP BY, HAVING, QUALIFY, ORDER BY). It is a warning (`LINEAGE004`), applied to
   every column of the affected model, because the value never leaves the source.
 
 `pii_lineage.json` in each bundle lists
-every sensitive output column with its source columns, tag, path, influence, and waiver.
+every sensitive output column with its source columns, tag, path, and influence.
 
 Known blind spots, which no test claims to cover: conditional leakage through an indirect path
 that is effectively an oracle (for example one output row per person selected with a WHERE on a
@@ -146,7 +144,7 @@ contract or a consumed source promises freshness that no generated monitor cover
 
 `sql.fluff` runs sqlfluff in-process on `products/<p>/models/*.sql`, the authored files only, never
 generated bundles. Dialect is fixed to `trino` and the templater to `raw`. Findings have the rule
-id `FLUFF.<sqlfluff code>`, with file, line and column. Waive, or change severity, by that full id
+id `FLUFF.<sqlfluff code>`, with file, line and column. Change severity by that full id
 (`FLUFF.LT05`). A file sqlfluff cannot parse yields `FLUFF.PRS` rather than passing silently.
 `dpf_as_of()` and the `source.`/`product.` names parse as an ordinary function and dotted
 tables, so no preprocessing is needed. `-- noqa: LT05` comments work as in sqlfluff.

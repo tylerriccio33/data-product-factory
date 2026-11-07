@@ -54,12 +54,9 @@ def text_report(run: RunSummary) -> str:
                     continue
                 if finding.severity is Severity.INFO:
                     continue
-                waived = "  [waived]" if finding.waived_by else ""
                 level = finding.severity.value.upper()
-                lines.append(
-                    f"      {level} {finding.rule} {_location(finding)}{finding.message}{waived}"
-                )
-                if finding.hint and not finding.waived_by:
+                lines.append(f"      {level} {finding.rule} {_location(finding)}{finding.message}")
+                if finding.hint:
                     lines.append(f"        fix: {finding.hint}")
         lines.append("")
     lines.append(f"Result: {'PASSED' if run.exit_code == 0 else 'FAILED'}")
@@ -81,7 +78,7 @@ def sarif_report(run: RunSummary) -> str:
     levels = {Severity.ERROR: "error", Severity.WARNING: "warning", Severity.INFO: "note"}
     results = []
     for product, finding in _all_findings(run):
-        if finding.waived_by or finding.rule == "GATE001":
+        if finding.rule == "GATE001":
             continue
         result: dict = {
             "ruleId": finding.rule,
@@ -120,7 +117,7 @@ def junit_report(run: RunSummary) -> str:
             messages = "\n".join(
                 f"{f.rule} {_location(f)}{f.message}"
                 for f in result.findings
-                if f.severity is Severity.ERROR and not f.waived_by
+                if f.severity is Severity.ERROR
             )
             if result.status in {Status.FAILED, Status.ERRORED}:
                 ET.SubElement(case, "failure", message=result.status.value).text = messages
@@ -134,7 +131,7 @@ def github_report(run: RunSummary) -> str:
     commands = {Severity.ERROR: "error", Severity.WARNING: "warning", Severity.INFO: "notice"}
     lines = []
     for product, finding in _all_findings(run):
-        if finding.waived_by or finding.rule == "GATE001":
+        if finding.rule == "GATE001":
             continue
         where = ""
         if finding.file and not finding.file.startswith("<"):

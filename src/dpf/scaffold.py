@@ -7,12 +7,19 @@ from pathlib import Path
 
 from dpf.errors import FactoryError
 
+# Every placeholder the scaffold leaves in product.yaml, contract.yaml, the README and the example
+# catalog carries this marker. The `docs.coverage` gate reports each one (DOC006), so real prose
+# that merely contains the word TODO is never mistaken for a placeholder.
+PLACEHOLDER = "TODO(dpf)"
+
+EXAMPLE_CATALOG = "example"
+EXAMPLE_TABLE = "orders"
+
 FACTORY_YAML = """\
 name: {name}
-# Each catalog lists source tables and their physical Trino names, for example:
-# catalogs:
-#   core: {{adapter: yaml, path: catalogs/core.yaml}}
-catalogs: {{}}
+# Source catalogs: each lists source tables and their physical Trino names.
+catalogs:
+  example: {{adapter: yaml, path: catalogs/example.yaml}}
 environments:
   ci:
     catalog: lake_ci
@@ -21,16 +28,44 @@ environments:
     catalog: lake
 """
 
+CATALOG_YAML = """\
+# TODO(dpf) This is an example source catalog. Replace it with the real one, then delete this note.
+# One entry per source table under `tables`. Models read a table as source.<catalog>.<table>, here
+# source.example.orders, and list it in product.yaml under consumes.sources as example.orders.
+#   physical:        the real three-part Trino name
+#   primary_key:     the columns that identify a row
+#   freshness_sla:   how stale the table may get (30m, 6h, 1d)
+#   columns:         name, Trino type, description; nullable: false when always present;
+#                    tags: [pii] or [restricted] on sensitive columns
+# Test data for `dpf test` is the CSV at fixtures/<catalog>/<table>.csv, here
+# fixtures/example/orders.csv. Its header row names the columns below.
+tables:
+  orders:
+    physical: lake.example.orders
+    description: One row per customer order.
+    primary_key: [order_id]
+    freshness_sla: 6h
+    columns:
+      - {name: order_id, type: BIGINT, nullable: false, description: Order identifier.}
+      - {name: customer_id, type: BIGINT, nullable: false, description: Customer who ordered.}
+      - {name: amount, type: "DECIMAL(18, 2)", nullable: false, description: Order total.}
+"""
+
+FIXTURE_CSV = "order_id,customer_id,amount\n1,10,5.00\n2,10,7.50\n3,11,3.25\n"
+
 PRODUCT_YAML = """\
 name: {name}
 version: 0.1.0
-owner: team@example.com
-domain: TODO
-description: TODO one paragraph on what this product is and who it serves.
+owner: TODO(dpf) team@example.com
+domain: TODO(dpf) the business domain, such as retail
+description: TODO(dpf) one paragraph on what this product is and who it serves.
 use_cases:
-  - name: TODO
-    consumer: TODO
-    description: TODO
+  - name: TODO(dpf) first use case
+    consumer: TODO(dpf) who uses it
+    description: TODO(dpf) what they do with it
+  - name: TODO(dpf) second use case
+    consumer: TODO(dpf) who uses it
+    description: TODO(dpf) what they do with it
 consumes:
   sources: []
   products: []
@@ -44,6 +79,8 @@ MODEL_SQL = """\
 -- Use logical names only: source.<catalog>.<table>, product.<product>.<output>, another model
 -- in this product by file name, and dpf_as_of() for time. Declare each source or product in
 -- product.yaml under `consumes`.
+-- Example, reading the scaffolded catalog (declare `sources: [example.orders]` in product.yaml):
+--   SELECT customer_id, COUNT(*) AS order_count FROM source.example.orders GROUP BY customer_id
 SELECT 1 AS placeholder_id
 """
 
@@ -52,7 +89,7 @@ CONTRACT_YAML = """\
 # To publish another model, add an entry for it here; models not listed stay intermediate.
 outputs:
   {name}:
-    description: ""
+    description: "TODO(dpf) what this output holds and who reads it."
     grain: []
     columns: []
 sla:
@@ -65,11 +102,19 @@ README = """\
 
 ## Purpose
 
+TODO(dpf) What this product is for.
+
 ## Grain
+
+TODO(dpf) What one row is.
 
 ## Usage
 
+TODO(dpf) How to query it, with an example.
+
 ## Limitations
+
+TODO(dpf) What it does not cover.
 """
 
 PLUGIN = '''\
@@ -124,7 +169,8 @@ def _check_name(name: str) -> None:
 def init_project(directory: Path, project_name: str) -> None:
     _write_new(directory / "factory.yaml", FACTORY_YAML.format(name=project_name))
     (directory / "products").mkdir(parents=True, exist_ok=True)
-    (directory / "catalogs").mkdir(parents=True, exist_ok=True)
+    _write_new(directory / "catalogs" / f"{EXAMPLE_CATALOG}.yaml", CATALOG_YAML)
+    _write_new(directory / "fixtures" / EXAMPLE_CATALOG / f"{EXAMPLE_TABLE}.csv", FIXTURE_CSV)
     gitignore = directory / ".gitignore"
     if not gitignore.exists():
         gitignore.write_text("target/\n")

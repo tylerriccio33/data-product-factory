@@ -224,7 +224,7 @@ def render_pii(document: dict[str, Any]) -> str:
     summary = document["summary"]
     lines = [
         f"{document['product']}: {summary['columns']} sensitive column(s), "
-        f"{summary['violation']} violation(s), {summary['waived']} waived, "
+        f"{summary['violation']} violation(s), "
         f"{summary['indirect']} indirect"
     ]
     for column in document["columns"]:

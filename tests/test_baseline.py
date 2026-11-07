@@ -15,11 +15,10 @@ def test_demo_passes_with_exit_code_zero(root: Path) -> None:
     assert all(r.status is Status.PASSED for r in run.results)
 
 
-def test_demo_has_no_unwaived_errors_and_one_waived_finding(root: Path) -> None:
+def test_demo_has_no_errors_and_no_lineage_findings(root: Path) -> None:
     run = fast(root)
-    waived = [f for f in all_findings(run) if f.waived_by]
-    assert [f.rule for f in waived] == ["LINEAGE001"]
-    assert "age_band" in waived[0].message
+    assert not [f for f in all_findings(run) if f.severity.value == "error"]
+    assert not findings_of(run, "LINEAGE001")
 
 
 def test_review_stubs_are_skipped_and_never_block_the_pristine_demo(root: Path) -> None:

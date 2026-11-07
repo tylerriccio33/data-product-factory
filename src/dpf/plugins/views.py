@@ -15,7 +15,7 @@ import bisect
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import timedelta
 from pathlib import Path
 from typing import Any, Literal
 
@@ -169,15 +169,6 @@ class UseCaseInfo:
     name: str
     consumer: str
     description: str
-
-
-@dataclass(frozen=True)
-class WaiverInfo:
-    rule: str
-    reason: str
-    owner: str
-    expires: date
-    match: str | None
 
 
 @dataclass(frozen=True)
@@ -338,7 +329,6 @@ class ProductInfo:
     use_cases: tuple[UseCaseInfo, ...]
     rel_dir: str  # the product directory, relative to the project root
     readme: str | None
-    waivers: tuple[WaiverInfo, ...]
     outputs: Mapping[str, OutputInfo]
     sla: SlaInfo
     models: Mapping[str, ModelInfo]  # in dependency order

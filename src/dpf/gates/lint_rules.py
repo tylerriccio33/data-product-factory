@@ -215,7 +215,7 @@ def risky_joins(ctx: CoreLintContext) -> Iterator[Finding]:
                 "SQL015",
                 f"Join has no explicit condition: {' '.join(join.sql(dialect='trino').split())}",
                 join,
-                "Spell out the ON condition. For an intended cross join, add a waiver.",
+                "Spell out the ON condition, or filter the join explicitly.",
                 Severity.WARNING,
             )
 
@@ -545,8 +545,7 @@ RULE_DOCS = [
         "CTEs, UNION branches, UNNEST, sibling models, and consumed products. A source tagged "
         "pii needs classification pii (or restricted) on every output column that is computed "
         "from it, including one that only uses it in a CASE condition.",
-        "Set the contract classification to the tag, stop selecting the column, or record a "
-        "waiver with the data owner's reason.",
+        "Set the contract classification to the tag, or stop selecting the column.",
     ),
     RuleDoc("LINEAGE002", "A column with a forbidden tag reaches an output"),
     RuleDoc(
@@ -559,7 +558,7 @@ RULE_DOCS = [
         "The column never appears in an output's value, so this is a warning, not an error. "
         "Row counts and groupings can still reveal it, for example a filter on one person.",
         "Confirm the output cannot be used to infer the column, or classify the output at "
-        "least as sensitive as the tag. A waiver for LINEAGE004 records the decision.",
+        "least as sensitive as the tag.",
     ),
     RuleDoc(
         "MON001",
@@ -580,6 +579,16 @@ RULE_DOCS = [
     RuleDoc("DOC003", "A column or output is undocumented"),
     RuleDoc("DOC004", "The README mentions a column that doesn't exist"),
     RuleDoc("DOC005", "Too few use cases are declared for this to be a data product"),
+    RuleDoc(
+        "DOC006",
+        "A scaffold placeholder is still in product.yaml, contract.yaml, the README, or an "
+        "example catalog the product consumes",
+        "`dpf init` fills these files with text marked TODO(dpf), including an example source "
+        "catalog. Leaving any of it means the product is not finished. Only that marker counts: "
+        "ordinary prose that mentions TODO does not. Placeholder use cases do not satisfy DOC005.",
+        "Replace each TODO(dpf) text with real content. For the example catalog, write the real "
+        "catalog (or delete the TODO note once the example is real) and replace its fixture.",
+    ),
     RuleDoc("DOC010", "A SQL example in the README doesn't work"),
     RuleDoc("CONSUMER002", "A consumer reads a column this contract no longer offers"),
     RuleDoc("REVIEW001", "Agent reviews are not implemented: this step reported nothing"),
@@ -630,8 +639,6 @@ RULE_DOCS = [
     ),
     RuleDoc("EXT001", "An external gate reported a problem"),
     RuleDoc("EXT002", "An external gate failed to run or produced unreadable output"),
-    RuleDoc("WAIVER001", "A waiver has expired"),
-    RuleDoc("WAIVER002", "A waiver no longer matches any finding"),
 ]
 
 

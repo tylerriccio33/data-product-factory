@@ -26,6 +26,7 @@ from dpf.models import format_duration as fmt
 from dpf.monitors import MONITORS_JSON, SNAPSHOTS_SUFFIX, expected_monitor_ids
 from dpf.plugins import bridge
 from dpf.plugins.api import CoreGateContext, Gate
+from dpf.scaffold import PLACEHOLDER
 from dpf.sql.analysis import (
     DIALECT,
     PLACEHOLDER_TYPE,
@@ -423,6 +424,39 @@ class DocsConfig(BaseModel):
     min_use_cases: int = 2
 
 
+def _placeholders(ctx: CoreGateContext) -> Iterator[Finding]:
+    """DOC006: scaffold placeholders left in product.yaml, contract.yaml, the README, and in an
+    example catalog the product still consumes. Only the scaffold's marker counts."""
+    product = ctx.product
+    files = [f"{product.rel_dir}/{name}" for name in ("product.yaml", "contract.yaml")]
+    files.append(f"{product.rel_dir}/docs/README.md")
+    own = len(files)
+    for source in product.spec.consumes.sources:
+        catalog = source.partition(".")[0]
+        config = ctx.project.config.catalogs.get(catalog)
+        path = getattr(config, "path", None)
+        if isinstance(path, str) and path not in files:
+            files.append(path)
+    for index, rel in enumerate(files):
+        path = ctx.project.root / rel
+        if not path.is_file():
+            continue
+        for number, line in enumerate(path.read_text().splitlines(), start=1):
+            if PLACEHOLDER not in line:
+                continue
+            yield ctx.finding(
+                "DOC006",
+                f"Scaffold placeholder left: {line.strip()[:70]}",
+                file=rel,
+                line=number,
+                hint=(
+                    "Replace the example catalog with the real one and delete its TODO note."
+                    if index >= own
+                    else f"Replace the {PLACEHOLDER} text with the real content."
+                ),
+            )
+
+
 class DocsCoverageGate(Gate):
     id = "docs.coverage"
     summary = "Every output and column is documented, and the README is complete and not stale"
@@ -432,10 +466,16 @@ class DocsCoverageGate(Gate):
         product = ctx.product
         readme_path = f"{product.rel_dir}/docs/README.md"
         contract_file = f"{product.rel_dir}/contract.yaml"
-        if len(product.spec.use_cases) < ctx.config.min_use_cases:
+        yield from _placeholders(ctx)
+        real_use_cases = [
+            u
+            for u in product.spec.use_cases
+            if PLACEHOLDER not in f"{u.name} {u.consumer} {u.description}"
+        ]
+        if len(real_use_cases) < ctx.config.min_use_cases:
             yield ctx.finding(
                 "DOC005",
-                f"{len(product.spec.use_cases)} use case(s) declared, at least "
+                f"{len(real_use_cases)} real use case(s) declared, at least "
                 f"{ctx.config.min_use_cases} required",
                 file=f"{product.rel_dir}/product.yaml",
                 hint="List real consumers under use_cases. If there's only one, build a mart.",

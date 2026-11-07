@@ -2,7 +2,7 @@
 
 A published table's grain is the most important thing in its contract and the first thing a
 bad join silently breaks. The prover is conservative: "unproven" means no proof was found, not
-that the grain is wrong, and only a proof can pass the gate without a waiver.
+that the grain is wrong, and only a proof can pass the gate.
 """
 
 from __future__ import annotations

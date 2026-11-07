@@ -55,7 +55,6 @@ from dpf.plugins.views import (
     SourceInfo,
     StreamInfo,
     UseCaseInfo,
-    WaiverInfo,
     node_line,
 )
 
@@ -123,7 +122,6 @@ __all__ = [
     "StreamConfig",
     "StreamInfo",
     "UseCaseInfo",
-    "WaiverInfo",
     "node_line",
 ]
 

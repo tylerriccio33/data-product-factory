@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from datetime import date, timedelta
 from pathlib import Path
 
 from support import (
@@ -13,7 +12,6 @@ from support import (
     load,
     result,
     sub,
-    write,
     yaml_edit,
 )
 
@@ -100,73 +98,19 @@ def test_products_argument_restricts_the_run_but_keeps_build_order(root: Path) -
     assert order.index("customer_intel") < order.index("attrition_signals")
 
 
-# --- Waivers and severity -----------------------------------------------------------------------
+# --- Severity -----------------------------------------------------------------------
 
 
-def test_waiver_marks_the_finding_and_lets_the_gate_pass(root: Path) -> None:
-    run = fast(root)
-    lineage = result(run, "customer_intel", "lineage.policy")
-    assert lineage.status is Status.PASSED
-    assert [f.rule for f in lineage.findings] == ["LINEAGE001"]
-    assert "privacy-office@examplebank.test" in (lineage.findings[0].waived_by or "")
-
-
-def test_removing_the_waiver_makes_the_finding_fail(root: Path) -> None:
-    (root / CI / "waivers.yaml").unlink()
+def test_a_downgraded_classification_fails_and_has_no_escape_hatch(root: Path) -> None:
+    sub(
+        root,
+        f"{CI}/contract.yaml",
+        "classification: pii\n    - name: tenure_days",
+        "classification: confidential\n    - name: tenure_days",
+    )
     run = fast(root)
     assert result(run, "customer_intel", "lineage.policy").status is Status.FAILED
     assert run.exit_code == 1
-
-
-def test_an_expired_waiver_fails_with_waiver001_and_stops_waiving(root: Path) -> None:
-    sub(root, f"{CI}/waivers.yaml", "expires: 2030-01-01", "expires: 2020-01-01")
-    run = fast(root)
-    assert findings_of(run, "WAIVER001")
-    assert result(run, "customer_intel", "waivers").status is Status.FAILED
-    lineage = result(run, "customer_intel", "lineage.policy")
-    assert lineage.status is Status.FAILED
-    assert all(f.waived_by is None for f in lineage.findings)
-    assert run.exit_code == 1
-
-
-def test_a_waiver_expiring_today_still_applies(root: Path) -> None:
-    sub(root, f"{CI}/waivers.yaml", "expires: 2030-01-01", f"expires: {date.today()}")
-    assert fast(root).exit_code == 0
-
-
-def test_a_waiver_expiring_yesterday_does_not_apply(root: Path) -> None:
-    yesterday = date.today() - timedelta(days=1)
-    sub(root, f"{CI}/waivers.yaml", "expires: 2030-01-01", f"expires: {yesterday}")
-    assert fast(root).exit_code == 1
-
-
-def test_waiver_match_narrows_what_it_covers(root: Path) -> None:
-    sub(
-        root,
-        f"{CI}/waivers.yaml",
-        "match: customer_profile.age_band",
-        "match: customer_profile.email",
-    )
-    assert fast(root).exit_code == 1
-
-
-def test_a_waiver_for_another_rule_does_not_hide_a_finding(root: Path) -> None:
-    sub(root, f"{CI}/waivers.yaml", "rule: LINEAGE001", "rule: LINEAGE002")
-    assert fast(root).exit_code == 1
-
-
-def test_unused_waivers_are_audited_only_when_every_gate_runs(root: Path) -> None:
-    write(
-        root,
-        f"{AS}/waivers.yaml",
-        "- rule: SEM001\n  match: nothing\n  reason: Waiving a rule that never fires.\n"
-        "  owner: someone@examplebank.test\n  expires: 2030-01-01\n",
-    )
-    assert not findings_of(fast(root, only_gates={"sla.budget"}), "WAIVER002")
-    unused = findings_of(fast(root), "WAIVER002")
-    assert [f.severity for f in unused] == [Severity.WARNING]
-    add_model(root, AS, "broken", "SELECT (1 +")
-    assert not findings_of(fast(root), "WAIVER002")
 
 
 def test_severity_override_can_promote_a_warning_to_a_failure(root: Path) -> None:
@@ -239,7 +183,7 @@ def test_review_stubs_never_change_the_exit_code(root: Path) -> None:
     run = run_pipeline(load(root))
     assert run.exit_code == 0
     assert result(run, "customer_intel", "review.semantic").status is Status.SKIPPED
-    assert not [f for f in all_findings(run) if f.severity is Severity.ERROR and not f.waived_by]
+    assert not [f for f in all_findings(run) if f.severity is Severity.ERROR]
 
 
 def test_given_lint_skips_when_run_then_runtime_and_review_gates_are_left_out(root: Path) -> None:
