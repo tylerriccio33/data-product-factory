@@ -34,6 +34,7 @@ dev = [
     "pyrefly>=1.4.1",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
+    "pytest-xdist>=3.8.0",
     "ruff>=0.17.4",
 ]
 
@@ -52,5 +53,5 @@ search-path = ["tests"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q"
+addopts = "-q -n auto"
 markers = ["slow: exercises real data builds across the whole pipeline"]

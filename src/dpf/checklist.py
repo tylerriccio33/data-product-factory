@@ -41,6 +41,7 @@ TITLES = {
     "sla_monitors": "SLA and monitors",
     "custom_rules": "Custom rules",
     "tests_pass": "Tests pass",
+    "snapshots_match": "Snapshots match",
     "bundle_current": "Bundle up to date",
     "agent_review": "Agent review",
 }
@@ -341,8 +342,12 @@ def _contract_item(
     return Item("contract_in_sync", DONE, detail)
 
 
+def _is_snap(finding: Finding) -> bool:
+    return finding.rule.startswith("SNAP")
+
+
 def _tests_item(project: Project, product: Product, results: list[GateResult]) -> Item:
-    """The DuckDB fixture run: the runtime.duckdb gate's result."""
+    """The DuckDB fixture run: the runtime gate's result, minus snapshot findings."""
     more = f"dpf test {product.name}"
     if not results:
         return Item("tests_pass", NA, "no runtime gate")
@@ -352,11 +357,15 @@ def _tests_item(project: Project, product: Product, results: list[GateResult]) -
             for r in results
             if r.status is not Status.BLOCKED
             for f in r.findings
+            if not _is_snap(f)
         ),
         key=_rank,
     )
     item = Item("tests_pass", DONE, findings=findings, more=more)
-    if all(r.status is Status.PASSED and r.metrics.get("published") for r in results):
+    clean = all(
+        r.status in (Status.PASSED, Status.FAILED) and r.metrics.get("published") for r in results
+    )
+    if clean and not item.blocking:
         checks = sum(r.metrics.get("checks_run", 0) for r in results)
         item.detail = f"{checks} checks passed on fixtures" + (
             f"; {item.counts()}" if item.counts() else ""
@@ -374,6 +383,21 @@ def _tests_item(project: Project, product: Product, results: list[GateResult]) -
     return item
 
 
+def _snapshots_item(project: Project, product: Product, results: list[GateResult]) -> Item:
+    """The same run's snapshot comparison (SNAP rules)."""
+    findings = sorted(
+        (_explain(project, f) for r in results for f in r.findings if _is_snap(f)), key=_rank
+    )
+    item = Item("snapshots_match", DONE, findings=findings, more=f"dpf test {product.name}")
+    if not findings:
+        outputs = len(product.contract.outputs)
+        item.detail = f"{outputs} output{'s' if outputs != 1 else ''} match their snapshots"
+        return item
+    item.status, item.detail = OPEN, item.counts()
+    item.next = f"dpf test --update-snapshots, then review {product.rel_dir}/snapshots/*.csv"
+    return item
+
+
 def _tests_next(project: Project, finding: Finding, name: str) -> str:
     if finding.rule == "RUNTIME001":
         return "uv sync --extra runtime"
@@ -381,7 +405,7 @@ def _tests_next(project: Project, finding: Finding, name: str) -> str:
         source = re.search(r"source (\S+):", finding.message)
         table = project.source_table(source[1]) if source else None
         header = f" with the header {','.join(c.name for c in table.columns)}" if table else ""
-        return f"add {match[1]}{header}, and a few rows of test data"
+        return f"add {match[1]}{header}, with a small sample of dev as rows"
     return f"dpf test {name}  ({finding.rule}: {finding.message})"
 
 
@@ -421,6 +445,7 @@ def _checklist_for(
             "lint_clean",
             "pii_classified",
             "tests_pass",
+            "snapshots_match",
             "bundle_current",
         ):
             items[item_id] = Item(item_id, BLOCKED, blocked_by="sql_written")
@@ -434,6 +459,16 @@ def _checklist_for(
             items["tests_pass"] = Item("tests_pass", BLOCKED, blocked_by=_root(stuck))
         else:
             items["tests_pass"] = _tests_item(project, product, grouped.get("tests_pass", []))
+        tests = items["tests_pass"]
+        if tests.status == DONE:
+            runtime = grouped.get("tests_pass", [])
+            items["snapshots_match"] = _snapshots_item(project, product, runtime)
+        elif tests.status != NA:
+            items["snapshots_match"] = Item(
+                "snapshots_match",
+                BLOCKED,
+                blocked_by=_root(tests) if tests.status == BLOCKED else "tests_pass",
+            )
         items["bundle_current"] = _bundle_item(
             product, bundles[name], items["bundle_current"], stuck
         )

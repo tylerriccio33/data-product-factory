@@ -137,8 +137,18 @@ def _fix_style(project: Project, names: list[str]) -> None:
 def run_tests(
     product: Annotated[str | None, typer.Argument(help="Product (default: all)")] = None,
     env: Env = None,
+    update_snapshots: Annotated[
+        bool,
+        typer.Option(
+            "--update-snapshots",
+            help="Write products/<product>/snapshots/<output>.csv from a run that published",
+        ),
+    ] = False,
 ) -> None:
     """Run a product's bundle on DuckDB with fixtures; publish only if no ERROR check fails.
+
+    A run that published is compared with products/<product>/snapshots/*.csv (exit 1 on a
+    mismatch); `--update-snapshots` writes them instead. Review the CSVs, then commit them.
 
     Exit 0 published, 1 could not run faithfully (missing fixtures, untranspilable SQL), 2 usage
     or missing duckdb, 4 an ERROR check returned rows so nothing was published.
@@ -153,9 +163,11 @@ def run_tests(
     analysis = ProjectAnalysis(project)
     reports = []
     for name in names:
-        reports.append(run_on_duckdb(project, analysis, name, env_name))
+        reports.append(run_on_duckdb(project, analysis, name, env_name, update_snapshots))
     for report in reports:
         _echo_test_report(report, env_name)
+        for path in report.written:
+            typer.echo(f"wrote {path.relative_to(project.root)}")
     codes = {r.exit_code for r in reports}
     raise typer.Exit(4 if 4 in codes else max(codes))
 

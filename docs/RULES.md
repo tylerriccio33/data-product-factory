@@ -106,6 +106,8 @@ Gates run in registration order (the table's), and a gate whose `needs` did not 
 | RUNTIME005 | runtime.duckdb | A fixture is invalid or could not be loaded | Match the catalog's columns, types, and NOT NULLs. |
 | RUNTIME006 | runtime.duckdb | A check could not be transpiled or run, so it counts as failed | Fix the check SQL. |
 | RUNTIME007 | runtime.duckdb | A product was not run because an upstream product did not publish | Fix the upstream product first. |
+| SNAP001 | runtime.duckdb | A published output differs from its committed snapshot | If intended, `dpf test --update-snapshots`, review the CSV diff, commit. Otherwise fix the model. |
+| SNAP002 | runtime.duckdb | An output has no snapshot | `dpf test --update-snapshots`, review the CSVs, commit them. |
 
 ## Sensitivity propagation (lineage.policy)
 

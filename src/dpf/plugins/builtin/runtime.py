@@ -1,7 +1,8 @@
 """runtime.duckdb: run the product's bundle on DuckDB against fixture data (docs/RUNTIME.md).
 
-It is a RUNTIME gate, so `dpf lint` skips it; `dpf done` shows it as "Tests pass". `dpf test`
-runs the same `run_on_duckdb` and prints the full report.
+It is a RUNTIME gate, so `dpf lint` skips it; `dpf done` shows it as "Tests pass" and, for the
+SNAP rules, "Snapshots match". `dpf test` runs the same `run_on_duckdb` and prints the full report.
+A run that published is compared with products/<p>/snapshots/*.csv in the same DuckDB session.
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ from typing import Any
 from dpf.findings import GateKind, GateOutcome
 from dpf.plugins import API_VERSION, Gate, GateContext, Registry, RuleDoc
 from dpf.runtime import RuntimeUnavailableError
-from dpf.runtime.runner import run_on_duckdb
+from dpf.runtime.runner import PUBLISHED, run_on_duckdb
 
 DPF_API_VERSION = API_VERSION
 RUN_PHASES = {"checks", "build", "publish"}
@@ -38,7 +39,7 @@ class DuckDbRuntimeGate(Gate):
                 i.rule,
                 i.message,
                 i.severity,
-                file=contract_file if i.phase in RUN_PHASES else None,
+                file=i.file or (contract_file if i.phase in RUN_PHASES else None),
             )
             for i in own
         ]
@@ -47,7 +48,7 @@ class DuckDbRuntimeGate(Gate):
             "status": report.status,
             "checks_run": len(checks),
             "checks_failed": sum(1 for c in checks if c.status != "passed"),
-            "published": report.exit_code == 0,
+            "published": report.status == PUBLISHED,
         }
         return GateOutcome(findings=findings, metrics=metrics)
 
@@ -92,6 +93,22 @@ RULE_DOCS = [
         "A check could not be transpiled or run, so it counts as failed",
         "A check that cannot run proves nothing, and is never treated as a pass.",
         "Fix the check SQL, or the custom check that produced it.",
+    ),
+    RuleDoc(
+        "SNAP001",
+        "A published output differs from its committed snapshot",
+        "The DuckDB run on the fixtures produced rows that differ from "
+        "products/<product>/snapshots/<output>.csv. The message shows the row counts and a few "
+        "missing and extra rows.",
+        "If the change is intended, run `dpf test --update-snapshots`, review the CSV diff, and "
+        "commit it. Otherwise fix the model.",
+    ),
+    RuleDoc(
+        "SNAP002",
+        "An output has no snapshot",
+        "Every published output needs a committed snapshot, so a run is compared with an expected "
+        "result. A missing snapshot blocks.",
+        "Run `dpf test --update-snapshots`, review the CSVs, and commit them.",
     ),
     RuleDoc(
         "RUNTIME007",

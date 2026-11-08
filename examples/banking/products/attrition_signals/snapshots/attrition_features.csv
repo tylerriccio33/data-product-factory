@@ -1,0 +1,7 @@
+customer_id,deposit_balance,days_since_last_txn,days_since_last_session,is_transaction_dormant,is_digitally_inactive,has_repeat_complaints,is_net_outflow,warning_sign_count,attrition_band
+C001,19200.50,1,1,false,false,false,false,0,low
+C002,310.10,4,5,false,false,false,false,0,low
+C003,22050.00,32,20,false,false,false,false,0,low
+C004,15.00,73,\N,true,true,true,true,4,high
+C006,0.00,\N,\N,true,true,false,false,2,medium
+C007,0.00,\N,\N,true,true,false,false,2,medium

@@ -132,6 +132,8 @@ def _act(root: Path, text: str) -> None:
             "SUM(o.amount)",
             "CAST(SUM(o.amount) AS DECIMAL(18, 2))",
         )
+    elif text.startswith("dpf test --update-snapshots"):
+        assert invoke("test", "--update-snapshots").exit_code == 0
     elif text.startswith("dpf sync"):
         assert invoke("sync", "demo_product").exit_code == 0
     elif text.startswith("dpf lint demo_product --fix"):
@@ -210,6 +212,9 @@ OPENERS = {
         r, f"{CI}/product.yaml", "owner: customer-data@examplebank.test", "owner: bob@gmail.com"
     ),
     "tests_pass": lambda r: (r / "fixtures" / "core" / "customers.csv").unlink(),
+    "snapshots_match": lambda r: sub(
+        r, "fixtures/core/customers.csv", "Ada Okafor", "Ada Okafor-X"
+    ),
     "bundle_current": lambda r: sub(
         r, f"{CI}/models/case_rollup.sql", "-- ", "-- changed after the bundle was written: ", 1
     ),
@@ -435,6 +440,7 @@ def test_given_open_items_when_comparing_json_and_text_then_they_agree(synced: P
         "sla_monitors",
         "custom_rules",
         "tests_pass",
+        "snapshots_match",
         "bundle_current",
         "agent_review",
     ]

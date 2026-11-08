@@ -1,0 +1,7 @@
+customer_id,full_name,email,state,segment,age_band,tenure_days,open_account_count,deposit_balance,loan_balance,card_balance,card_limit,card_utilization,txn_count_90d,spend_90d_amount,inflow_90d_amount,last_txn_at,session_count_30d,last_session_at,complaint_count_180d
+C001,Ada Okafor,ada.okafor@example.test,VA,affluent,30_to_49,2302,3,19200.50,0.00,850.25,5000.00,0.17005,4,902.35,3100.00,2025-05-31 21:40:00,2,2025-05-31 08:15:00,0
+C002,Ben Marsh,ben.marsh@example.test,TX,mass,under_30,1048,2,310.10,0.00,1200.00,2000.00,0.6,2,18.75,1450.00,2025-05-28 12:30:00,1,2025-05-27 18:30:00,0
+C003,Cara Lindqvist,cara.lindqvist@example.test,NY,private,65_plus,5626,3,22050.00,285000.00,0.00,0.00,\N,1,0.00,8000.00,2025-04-30 09:00:00,1,2025-05-12 10:00:00,0
+C004,Dan Whitfield,dan.whitfield@example.test,OH,mass,50_to_64,3327,2,15.00,0.00,6500.00,3000.00,2.166666667,2,300.00,120.00,2025-03-20 14:00:00,0,\N,2
+C006,Finn Aberg,finn.aberg@example.test,WA,affluent,\N,12,0,0.00,0.00,0.00,0.00,\N,0,0.00,0.00,\N,0,\N,0
+C007,Gia Romano,gia.romano@example.test,IL,mass,30_to_49,1551,1,0.00,8000.00,0.00,0.00,\N,0,0.00,0.00,\N,0,\N,0
