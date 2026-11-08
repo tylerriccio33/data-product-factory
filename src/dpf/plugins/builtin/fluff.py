@@ -14,9 +14,9 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
-from dpf.findings import Finding
-from dpf.plugins.api import CoreGateContext, Gate
-from dpf.plugins.registry import Registry
+from dpf.plugins import API_VERSION, Finding, Gate, GateContext, Registry, RuleDoc
+
+DPF_API_VERSION = API_VERSION
 
 CONFIG_FILE = ".sqlfluff"
 DOCS_URL = "https://docs.sqlfluff.com/en/stable/reference/rules.html"
@@ -40,6 +40,8 @@ DEFAULTS: dict[str, Any] = {
 
 
 class FluffConfig(BaseModel):
+    """The plugin's options."""
+
     model_config = ConfigDict(extra="forbid")
     # Replaces the default exclusions (and any `exclude_rules` in .sqlfluff) when set.
     exclude_rules: list[str] | None = None
@@ -58,7 +60,7 @@ def _config_files(root: Path, options: FluffConfig) -> list[Path]:
 
 
 def build_config(root: Path, options: FluffConfig) -> Any:
-    """Hermetic: defaults, then the project's `.sqlfluff`, then gate options. No user config."""
+    """Hermetic: defaults, then the project's `.sqlfluff`, then plugin options. No user config."""
     from sqlfluff.core import FluffConfig as SqlfluffConfig
     from sqlfluff.core.config import load_config_file_as_dict
     from sqlfluff.core.config.loader import nested_combine
@@ -93,7 +95,7 @@ def fix_sql(config: Any, sql: str, path: str) -> str:
     return Linter(config=config).lint_string(sql, fname=path, fix=True).fix_string()[0]
 
 
-def _finding(ctx: CoreGateContext, model_name: str, path: str, violation: Any) -> Finding:
+def _finding(ctx: GateContext, model_name: str, path: str, violation: Any) -> Finding:
     code = violation.rule_code()
     parse_error = code in ("PRS", "TMP")
     return ctx.finding(
@@ -114,45 +116,42 @@ def _finding(ctx: CoreGateContext, model_name: str, path: str, violation: Any) -
 class FluffGate(Gate):
     id = "sql.fluff"
     summary = "sqlfluff style and format lint of the product's authored model files (Trino)"
+    options = FluffConfig()
 
-    Config = FluffConfig
-
-    def run(self, ctx: CoreGateContext) -> Iterator[Finding]:
-        options: FluffConfig = ctx.config
-        config = build_config(ctx.project.root, options)
+    def run(self, ctx: GateContext) -> Iterator[Finding]:
+        config = build_config(ctx.project.root, self.options)
         for name, model in ctx.product.models.items():
             for violation in lint_sql(config, model.sql, model.path):
                 yield _finding(ctx, name, model.path, violation)
 
 
-def register_fluff(registry: Registry) -> None:
-    from dpf.plugins.api import RuleDoc
+RULE_DOCS = [
+    RuleDoc(
+        "FLUFF.PRS",
+        "sqlfluff cannot parse a model",
+        "sqlfluff's Trino grammar rejected the file. This is separate from SQL001 (sqlglot): "
+        "either parser can be the one that is wrong, but a model neither tool can read cannot "
+        "be linted, so it fails rather than passing silently.",
+        "Fix the syntax at the reported line and column.",
+    ),
+    RuleDoc(
+        "FLUFF.TMP",
+        "sqlfluff could not template a model",
+        "The raw templater is used, so this is rare.",
+        "Fix the reported text.",
+    ),
+    RuleDoc(
+        "FLUFF.<code>",
+        "A sqlfluff style rule, e.g. FLUFF.LT01 (layout), CP01 (capitalisation), AL (aliasing)",
+        f"The suffix is the sqlfluff rule code; see {DOCS_URL}. Configure in .sqlfluff at the "
+        "project root, or with this plugin's options in factory.yaml.",
+        "`dpf lint --fix` autofixes most layout and capitalisation findings.",
+    ),
+]
 
-    registry.add_gate(FluffGate)
-    registry.add_rule_doc(
-        RuleDoc(
-            "FLUFF.PRS",
-            "sqlfluff cannot parse a model",
-            "sqlfluff's Trino grammar rejected the file. This is separate from SQL001 (sqlglot): "
-            "either parser can be the one that is wrong, but a model neither tool can read cannot "
-            "be linted, so it fails rather than passing silently.",
-            "Fix the syntax at the reported line and column.",
-        )
-    )
-    registry.add_rule_doc(
-        RuleDoc(
-            "FLUFF.TMP",
-            "sqlfluff could not template a model",
-            "The raw templater is used, so this is rare.",
-            "Fix the reported text.",
-        )
-    )
-    registry.add_rule_doc(
-        RuleDoc(
-            "FLUFF.<code>",
-            "A sqlfluff style rule, e.g. FLUFF.LT01 (layout), CP01 (capitalisation), AL (aliasing)",
-            f"The suffix is the sqlfluff rule code; see {DOCS_URL}. Configure in .sqlfluff at the "
-            "project root, or with `with:` options on the gate.",
-            "`dpf lint --fix` autofixes most layout and capitalisation findings.",
-        )
-    )
+
+def register(registry: Registry, options: dict[str, Any]) -> None:
+    config = FluffConfig.model_validate(options)
+    registry.add_gate(type(FluffGate.__name__, (FluffGate,), {"options": config}))
+    for doc in RULE_DOCS:
+        registry.add_rule_doc(doc)

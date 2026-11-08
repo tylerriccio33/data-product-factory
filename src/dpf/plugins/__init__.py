@@ -1,15 +1,15 @@
-"""The plugin contract: the one public import for plugin authors.
+"""The plugin API: the one module a plugin may import from dpf.
 
-    from dpf.plugins import Gate, GateContext, Finding, Severity, RuleDoc
+    from dpf.plugins import Gate, GateContext, Finding, Severity, RuleDoc, Registry
 
-Everything in `__all__` is covered by API_VERSION. The loader rejects a plugin that imports any
-other `dpf.*` module. See docs/PLUGINS.md.
+It re-exports the factory's real types: a context holds the actual `Project`, `Product`,
+analyses and compiled plan, so a plugin reads exactly what the built-in checks read. The
+built-in checks are plugins too (`dpf.plugins.builtin`), registered through the same `Registry`.
+Everything in `__all__` is covered by API_VERSION. The loader rejects a user plugin that imports
+any other `dpf.*` module. See docs/PLUGINS.md.
 
-Dependency direction: plugins depend on `dpf.plugins`; the factory depends on `dpf.plugins`;
-`dpf.plugins` depends on the factory only for the lazy names below and for
-`registry.load_registry` / `GateContext.compiled()`, both imported at call time. `Rubric`,
-`Criterion` and `CatalogAdapter` live in factory modules that import this package, so they are
-resolved on first access.
+The core types are resolved on first access, because the modules that define them import this
+package.
 """
 
 from __future__ import annotations
@@ -21,57 +21,68 @@ from dpf.errors import PluginError
 from dpf.findings import Finding, GateKind, GateOutcome, GateResult, Severity, Status
 from dpf.plugins.api import (
     API_VERSION,
+    ArtifactContext,
     ArtifactGenerator,
-    EmptyConfig,
+    Criterion,
     Gate,
+    GateContext,
+    LintContext,
     LintRule,
     PipelineEvent,
-    Reporter,
+    Rubric,
     RuleDoc,
 )
-from dpf.plugins.registry import PluginRegistry
-from dpf.plugins.views import (
-    ArtifactContext,
-    CatalogInfo,
-    CheckInfo,
-    ColumnInfo,
-    Comment,
-    CustomCheckInfo,
-    EnvironmentInfo,
-    GateContext,
-    GrainProof,
-    GrepMatch,
-    LintContext,
-    ModelInfo,
-    OutputInfo,
-    PlanInfo,
-    PlanModel,
-    ProductInfo,
-    ProjectInfo,
-    RefInfo,
-    RunSummary,
-    SlaInfo,
-    SourceColumnInfo,
-    SourceInfo,
-    StreamInfo,
-    UseCaseInfo,
-    node_line,
-)
+from dpf.plugins.registry import Registry
 
 if TYPE_CHECKING:
     from dpf.catalog.base import CatalogAdapter
-    from dpf.models import SourceCatalog, SourceColumn, SourceTable, StreamConfig
-    from dpf.review import Criterion, Rubric
+    from dpf.codegen import CompiledCheck, CompiledModel, CompiledProduct, Naming
+    from dpf.models import (
+        Contract,
+        ContractColumn,
+        ContractOutput,
+        ProductSpec,
+        SourceCatalog,
+        SourceColumn,
+        SourceTable,
+        StreamConfig,
+        format_duration,
+    )
+    from dpf.pipeline import PipelineRun
+    from dpf.project import ModelFile, Product, Project
+    from dpf.sql.analysis import (
+        ColumnRef,
+        ModelAnalysis,
+        ProductAnalysis,
+        ProjectAnalysis,
+        Ref,
+        node_line,
+    )
 
-# Name -> module that defines it. Resolved on first access to avoid import cycles.
+# Name -> module that defines it.
 _LAZY = {
-    "Rubric": "dpf.review",
-    "Criterion": "dpf.review",
     "CatalogAdapter": "dpf.catalog.base",
-    "SourceCatalog": "dpf.models",
-    "SourceColumn": "dpf.models",
-    "SourceTable": "dpf.models",
-    "StreamConfig": "dpf.models",
+    **dict.fromkeys(("CompiledCheck", "CompiledModel", "CompiledProduct", "Naming"), "dpf.codegen"),
+    **dict.fromkeys(
+        (
+            "Contract",
+            "ContractColumn",
+            "ContractOutput",
+            "ProductSpec",
+            "SourceCatalog",
+            "SourceColumn",
+            "SourceTable",
+            "StreamConfig",
+            "format_duration",
+        ),
+        "dpf.models",
+    ),
+    "PipelineRun": "dpf.pipeline",
+    **dict.fromkeys(("ModelFile", "Product", "Project"), "dpf.project"),
+    **dict.fromkeys(
+        ("ColumnRef", "ModelAnalysis", "ProductAnalysis", "ProjectAnalysis", "Ref", "node_line"),
+        "dpf.sql.analysis",
+    ),
 }
 
 __all__ = [
@@ -79,49 +90,44 @@ __all__ = [
     "ArtifactContext",
     "ArtifactGenerator",
     "CatalogAdapter",
-    "CatalogInfo",
-    "CheckInfo",
-    "ColumnInfo",
-    "Comment",
+    "ColumnRef",
+    "CompiledCheck",
+    "CompiledModel",
+    "CompiledProduct",
+    "Contract",
+    "ContractColumn",
+    "ContractOutput",
     "Criterion",
-    "CustomCheckInfo",
-    "EmptyConfig",
-    "EnvironmentInfo",
     "Finding",
     "Gate",
     "GateContext",
     "GateKind",
     "GateOutcome",
     "GateResult",
-    "GrainProof",
-    "GrepMatch",
     "LintContext",
     "LintRule",
-    "ModelInfo",
-    "OutputInfo",
+    "ModelAnalysis",
+    "ModelFile",
+    "Naming",
     "PipelineEvent",
-    "PlanInfo",
-    "PlanModel",
+    "PipelineRun",
     "PluginError",
-    "PluginRegistry",
-    "ProductInfo",
-    "ProjectInfo",
-    "RefInfo",
-    "Reporter",
+    "Product",
+    "ProductAnalysis",
+    "ProductSpec",
+    "Project",
+    "ProjectAnalysis",
+    "Ref",
+    "Registry",
     "Rubric",
     "RuleDoc",
-    "RunSummary",
     "Severity",
-    "SlaInfo",
     "SourceCatalog",
     "SourceColumn",
-    "SourceColumnInfo",
-    "SourceInfo",
     "SourceTable",
     "Status",
     "StreamConfig",
-    "StreamInfo",
-    "UseCaseInfo",
+    "format_duration",
     "node_line",
 ]
 

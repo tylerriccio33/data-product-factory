@@ -54,7 +54,7 @@ the contract.
 
 ## Verify
 
-1. `dpf done --json`. Do what `next` says; `dpf done --explain RULE` explains a rule, and `dpf lint
+1. `dpf done`. Do what its `Next:` line says; `dpf done --explain RULE` explains a rule, and `dpf lint
    --fix` autofixes style. Repeat until exit 0. It runs every gate, `dpf test` (DuckDB against
    `fixtures/`), and the bundle check. Do not edit anything in `target/`.
 2. `dpf test <product>` shows sample rows for a failed check (exit 4 means an ERROR check returned

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from dpf.codegen import (
@@ -15,7 +16,7 @@ from dpf.codegen import (
 )
 from dpf.findings import Severity
 from dpf.project import Project
-from dpf.runtime import Engine, create_engine
+from dpf.runtime import Engine, create_engine, snapshots
 from dpf.runtime.fixtures import (
     FixtureError,
     fixture_path,
@@ -40,15 +41,7 @@ class Issue:
     message: str
     product: str
     phase: str = ""
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "rule": self.rule,
-            "severity": self.severity.value,
-            "message": self.message,
-            "product": self.product,
-            "phase": self.phase,
-        }
+    file: str | None = None
 
 
 @dataclass
@@ -66,18 +59,6 @@ class CheckResult:
     def blocking(self) -> bool:
         return self.status == "error" or (self.status == "failed" and self.severity == "error")
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "id": self.id,
-            "kind": self.kind,
-            "severity": self.severity,
-            "description": self.description,
-            "status": self.status,
-            "violations": self.violations,
-            "sample": self.sample,
-            "error": self.error,
-        }
-
 
 @dataclass
 class ProductRun:
@@ -89,17 +70,6 @@ class ProductRun:
     notes: list[str] = field(default_factory=list)
     issues: list[Issue] = field(default_factory=list)
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "product": self.product,
-            "status": self.status,
-            "published": self.published,
-            "statements_run": self.statements,
-            "checks": [c.to_dict() for c in self.checks],
-            "approximations": self.notes,
-            "issues": [i.to_dict() for i in self.issues],
-        }
-
 
 @dataclass
 class RunReport:
@@ -108,6 +78,7 @@ class RunReport:
     engine: str
     products: list[ProductRun] = field(default_factory=list)
     issues: list[Issue] = field(default_factory=list)  # problems before any product ran
+    written: list[Path] = field(default_factory=list)  # snapshots written by --update-snapshots
 
     @property
     def status(self) -> str:
@@ -118,22 +89,13 @@ class RunReport:
 
     @property
     def exit_code(self) -> int:
-        return {PUBLISHED: 0, BLOCKED: 4}.get(self.status, 1)
+        code = {PUBLISHED: 0, BLOCKED: 4}.get(self.status, 1)
+        # A published run that does not match its snapshots is still a failed test.
+        return 1 if code == 0 and any(i.phase == "snapshot" for i in self.all_issues) else code
 
     @property
     def all_issues(self) -> list[Issue]:
         return [*self.issues, *(i for p in self.products for i in p.issues)]
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "product": self.product,
-            "env": self.env,
-            "engine": self.engine,
-            "status": self.status,
-            "exit_code": self.exit_code,
-            "issues": [i.to_dict() for i in self.issues],
-            "products": [p.to_dict() for p in self.products],
-        }
 
 
 class _Session:
@@ -317,10 +279,30 @@ def run_product(
     return report
 
 
-def run_on_duckdb(project: Project, analysis: ProjectAnalysis, name: str, env: str) -> RunReport:
-    """What `dpf test` does for one product. Raises RuntimeUnavailableError without duckdb."""
+def run_on_duckdb(
+    project: Project,
+    analysis: ProjectAnalysis,
+    name: str,
+    env: str,
+    update_snapshots: bool = False,
+) -> RunReport:
+    """What `dpf test` does for one product. Raises RuntimeUnavailableError without duckdb.
+
+    If the product published, its outputs are compared with the committed snapshots in the same
+    session (or written over them with `update_snapshots`); see dpf/runtime/snapshots.py.
+    """
     engine = create_engine("duckdb")
     try:
-        return run_product(project, analysis, name, env, engine)
+        report = run_product(project, analysis, name, env, engine)
+        own = next((p for p in report.products if p.product == name), None)
+        if report.status != PUBLISHED or own is None or not own.published:
+            return report
+        outputs = snapshots.read_outputs(engine, project, name, env)
+        if update_snapshots:
+            report.written = snapshots.write(project, name, outputs)
+            return report
+        for rule, message, file in snapshots.compare(project, name, outputs):
+            own.issues.append(Issue(rule, Severity.ERROR, message, name, "snapshot", file))
+        return report
     finally:
         engine.close()

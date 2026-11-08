@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -40,8 +39,3 @@ def hash_file(path: Path) -> str:
         for chunk in iter(lambda: handle.read(1 << 20), b""):
             sha.update(chunk)
     return sha.hexdigest()
-
-
-def hash_files(root: Path, paths: Iterable[Path]) -> str:
-    """Hash file names (relative to root) and contents, ignoring traversal order."""
-    return digest({p.relative_to(root).as_posix(): hash_file(p) for p in paths})

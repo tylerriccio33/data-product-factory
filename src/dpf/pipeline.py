@@ -1,101 +1,24 @@
-"""Runs configured gates over products: planning, severity overrides, and final status."""
+"""Runs every registered gate over products: needs, severity overrides, and final status.
+
+Every check is a plugin, and every gate a plugin registers runs, in registration order (the
+built-ins first). There is no separate pipeline configuration.
+"""
 
 from __future__ import annotations
 
-import json
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Any
-
-from pydantic import BaseModel, ValidationError
 
 from dpf.errors import ConfigError
-from dpf.findings import Finding, GateOutcome, GateResult, Severity, Status
-from dpf.models import GateConfig, PipelineConfig, StageConfig
-from dpf.plugins.api import CoreGateContext, Gate, PipelineEvent
-from dpf.plugins.bridge import gate_context, run_summary
-from dpf.plugins.views import RunSummary
-from dpf.project import Product, Project
-from dpf.sql.analysis import ProductAnalysis, ProjectAnalysis
+from dpf.findings import Finding, GateKind, GateOutcome, GateResult, Severity, Status
+from dpf.plugins.api import Gate, GateContext, PipelineEvent
+from dpf.project import Project
+from dpf.sql.analysis import ProjectAnalysis
 
-# `dpf lint` is static: the DuckDB runtime and the agent-review stub run only under `dpf done`
-# (the runtime through `dpf test`'s own code path) and `dpf test`.
-LINT_SKIPS = frozenset({"runtime.duckdb", "review.agent"})
-
-
-def default_pipeline() -> PipelineConfig:
-    def gate(uses: str, **extra) -> GateConfig:
-        return GateConfig(uses=uses, **extra)
-
-    return PipelineConfig(
-        stages=[
-            StageConfig(
-                name="static",
-                continue_on_failure=False,
-                gates=[
-                    gate("sql.lint"),
-                    gate("contract.schema", needs=["sql.lint"]),
-                    gate("codegen.verify", needs=["contract.schema"]),
-                    gate("lineage.policy", needs=["sql.lint"]),
-                    gate("grain.proof", needs=["sql.lint"]),
-                    gate("sla.budget"),
-                    gate("docs.coverage"),
-                    gate("contract.consumers"),
-                    gate("docs.examples", needs=["sql.lint"]),
-                    gate("sql.fluff"),
-                ],
-            ),
-        ]
-    )
-
-
-def effective_pipeline(project: Project) -> PipelineConfig:
-    return project.config.pipeline or default_pipeline()
-
-
-@dataclass
-class PlannedGate:
-    stage: StageConfig
-    config: GateConfig
-    gate: Gate
-    validated: BaseModel
-
-
-def plan_pipeline(project: Project) -> list[PlannedGate]:
-    """Validate the whole pipeline before running anything, so config errors surface first."""
-    pipeline = effective_pipeline(project)
-    planned: list[PlannedGate] = []
-    seen: set[str] = set()
-    for stage in pipeline.stages:
-        for config in stage.gates:
-            gate_id = config.gate_id
-            if gate_id in seen:
-                raise ConfigError(f"Duplicate gate id {gate_id!r}: give one an explicit id")
-            for need in config.needs:
-                if need not in seen:
-                    raise ConfigError(
-                        f"Gate {gate_id!r} needs {need!r}, which must be an earlier gate"
-                    )
-            seen.add(gate_id)
-            gate_type = project.registry.gate(config.uses)
-            try:
-                validated = gate_type.Config.model_validate(config.with_)
-            except ValidationError as exc:
-                raise ConfigError(f"Gate {gate_id!r} has invalid `with` config: {exc}") from exc
-            planned.append(PlannedGate(stage, config, gate_type(), validated))
-    return planned
-
-
-def _applies(config: GateConfig, product: Product) -> bool:
-    if config.products is not None and product.name not in config.products:
-        return False
-    return config.tags is None or bool(set(config.tags) & set(product.spec.tags))
-
-
-def _visible_to(gate: Gate, ctx: CoreGateContext) -> Any:
-    """Built-in gates get the factory's own context. Plugin gates get the frozen public view."""
-    return ctx if type(gate).__module__.startswith("dpf.") else gate_context(ctx)
+# `dpf lint` is static: the DuckDB run and the agent-review stub are left to `dpf done`.
+LINT_SKIPS = frozenset({GateKind.RUNTIME, GateKind.AGENTIC})
+_BROKEN = {Status.FAILED, Status.ERRORED, Status.BLOCKED}
 
 
 def _normalize(outcome: GateOutcome | Iterable[Finding]) -> GateOutcome:
@@ -104,25 +27,20 @@ def _normalize(outcome: GateOutcome | Iterable[Finding]) -> GateOutcome:
     return GateOutcome(findings=list(outcome))
 
 
-def apply_policy(findings: list[Finding], config: GateConfig) -> list[Finding]:
-    """Severity overrides are applied to a gate's raw findings."""
-    output: list[Finding] = []
-    for finding in findings:
-        override = config.severity.get(finding.rule)
-        if override is not None:
-            finding = finding.model_copy(update={"severity": override})
-        output.append(finding)
-    return output
+def apply_policy(findings: list[Finding], severity: dict[str, Severity]) -> list[Finding]:
+    """The `severity:` overrides from factory.yaml, applied to a gate's raw findings."""
+    return [
+        f.model_copy(update={"severity": severity[f.rule]}) if f.rule in severity else f
+        for f in findings
+    ]
 
 
 def status_from(outcome: GateOutcome, findings: list[Finding]) -> Status:
     if outcome.status is Status.ERRORED:
         return Status.ERRORED
-    if outcome.status is not None and outcome.status is not Status.FAILED:
-        if any(f.severity is Severity.ERROR for f in findings):
-            return Status.FAILED
-        return outcome.status
     failed = any(f.severity is Severity.ERROR for f in findings)
+    if outcome.status is not None and outcome.status is not Status.FAILED and not failed:
+        return outcome.status
     return Status.FAILED if failed else Status.PASSED
 
 
@@ -130,6 +48,8 @@ def status_from(outcome: GateOutcome, findings: list[Finding]) -> Status:
 class PipelineRun:
     results: list[GateResult] = field(default_factory=list)
     load_findings: list[Finding] = field(default_factory=list)
+    # Problems with the run itself, such as a hook that raised (HOOK001). They never change
+    # `exit_code`.
     warnings: list[Finding] = field(default_factory=list)
 
     def for_product(self, product: str) -> list[GateResult]:
@@ -140,38 +60,14 @@ class PipelineRun:
         """0 clean, 1 something is wrong."""
         if self.load_findings:
             return 1
-        statuses = {r.status for r in self.results}
-        if statuses & {Status.FAILED, Status.ERRORED}:
-            return 1
-        return 1 if Status.BLOCKED in statuses else 0
+        return 1 if any(r.status in _BROKEN for r in self.results) else 0
 
 
-def _context(
-    project: Project,
-    product: Product,
-    analysis: ProductAnalysis,
-    project_analysis: ProjectAnalysis,
-    planned: PlannedGate,
-    env: str,
-) -> CoreGateContext:
-    return CoreGateContext(
-        project=project,
-        product=product,
-        analysis=analysis,
-        project_analysis=project_analysis,
-        config=planned.validated,
-        gate_id=planned.config.gate_id,
-        env=env,
-    )
-
-
-def _run_gate(planned: PlannedGate, ctx: CoreGateContext) -> tuple[GateResult, GateOutcome]:
-    gate = planned.gate
-    started = time.perf_counter()
+def _run_gate(gate: Gate, ctx: GateContext) -> GateOutcome:
     try:
-        outcome = _normalize(gate.run(_visible_to(gate, ctx)))
+        return _normalize(gate.run(ctx))
     except Exception as exc:  # a crashing plugin must never crash the factory or pass silently
-        outcome = GateOutcome(
+        return GateOutcome(
             status=Status.ERRORED,
             findings=[
                 Finding(
@@ -182,17 +78,6 @@ def _run_gate(planned: PlannedGate, ctx: CoreGateContext) -> tuple[GateResult, G
                 )
             ],
         )
-    result = GateResult(
-        gate_id=planned.config.gate_id,
-        uses=planned.config.uses,
-        kind=gate.kind,
-        product=ctx.product.name,
-        status=Status.PASSED,
-        metrics=outcome.metrics,
-        duration_ms=int((time.perf_counter() - started) * 1000),
-        stage=planned.stage.name,
-    )
-    return result, outcome
 
 
 def run_pipeline(
@@ -200,18 +85,21 @@ def run_pipeline(
     products: list[str] | None = None,
     env: str | None = None,
     only_gates: set[str] | None = None,
-    skip_uses: frozenset[str] = frozenset(),
+    skip_kinds: frozenset[GateKind] = frozenset(),
 ) -> PipelineRun:
     env_name = env or project.config.verify_environment
-    environment = project.config.environments.get(env_name)
-    if environment is None:
+    if env_name not in project.config.environments:
         raise ConfigError(f"Unknown environment {env_name!r}")
-    plan = [p for p in plan_pipeline(project) if p.config.uses not in skip_uses]
     run = PipelineRun(load_findings=list(project.load_findings))
     if run.load_findings:
         return run
 
     registry = project.registry
+    gates = [
+        (r.plugin, r.value())
+        for gate_id, r in registry.gates.items()
+        if r.value.kind not in skip_kinds and (only_gates is None or gate_id in only_gates)
+    ]
     analysis = ProjectAnalysis(project)
     selected = products or project.topo_order
     for name in selected:
@@ -220,67 +108,32 @@ def run_pipeline(
 
     for name in [p for p in project.topo_order if p in selected]:
         product = project.products[name]
-        product_analysis = analysis.of(name)
         statuses: dict[str, Status] = {}
-        halted_stage: str | None = None
-        for planned in plan:
-            config = planned.config
-            if not _applies(config, product):
-                continue
-            if only_gates is not None and config.gate_id not in only_gates:
-                continue
-            blockers = [
-                need
-                for need in config.needs
-                if statuses.get(need) in {Status.FAILED, Status.ERRORED, Status.BLOCKED}
-            ]
-            halted = halted_stage is not None and halted_stage != planned.stage.name
-            if blockers or halted:
-                why = f"needs {', '.join(blockers)}" if blockers else f"{halted_stage} failed"
-                result = GateResult(
-                    gate_id=config.gate_id,
-                    uses=config.uses,
-                    kind=planned.gate.kind,
-                    product=name,
-                    status=Status.BLOCKED,
-                    stage=planned.stage.name,
-                    findings=[
-                        Finding(rule="GATE001", severity=Severity.INFO, message=f"Blocked: {why}")
-                    ],
-                )
+        for plugin, gate in gates:
+            result = GateResult(
+                gate_id=gate.id, plugin=plugin, kind=gate.kind, product=name, status=Status.PASSED
+            )
+            blockers = [need for need in gate.needs if statuses.get(need) in _BROKEN]
+            if blockers:
+                result.status = Status.BLOCKED
+                message = f"Blocked: needs {', '.join(blockers)}"
+                result.findings = [Finding(rule="GATE001", severity=Severity.INFO, message=message)]
             else:
-                ctx = _context(project, product, product_analysis, analysis, planned, env_name)
-                result, outcome = _run_gate(planned, ctx)
-                findings = apply_policy(outcome.findings, config)
-                result.findings = findings
-                result.status = status_from(outcome, findings)
-                if config.allow_failure and result.status is Status.FAILED:
-                    result.findings = [
-                        f.model_copy(update={"severity": Severity.WARNING})
-                        if f.severity is Severity.ERROR
-                        else f
-                        for f in findings
-                    ]
-                    result.status = Status.PASSED
-            statuses[config.gate_id] = result.status
+                ctx = GateContext(
+                    project=project,
+                    project_analysis=analysis,
+                    product=product,
+                    env=env_name,
+                    gate_id=gate.id,
+                )
+                started = time.perf_counter()
+                outcome = _run_gate(gate, ctx)
+                result.duration_ms = int((time.perf_counter() - started) * 1000)
+                result.metrics = outcome.metrics
+                result.findings = apply_policy(outcome.findings, project.config.severity)
+                result.status = status_from(outcome, result.findings)
+            statuses[gate.id] = result.status
             run.results.append(result)
             run.warnings.extend(registry.emit(PipelineEvent.GATE_FINISHED, result))
-            if result.status in {Status.FAILED, Status.ERRORED} and (
-                not planned.stage.continue_on_failure
-            ):
-                halted_stage = planned.stage.name
-    run.warnings.extend(registry.emit(PipelineEvent.PIPELINE_FINISHED, run_summary(run)))
+    run.warnings.extend(registry.emit(PipelineEvent.PIPELINE_FINISHED, run))
     return run
-
-
-def as_json(run: RunSummary) -> str:
-    return json.dumps(
-        {
-            "exit_code": run.exit_code,
-            "load_findings": [f.model_dump(mode="json") for f in run.load_findings],
-            "warnings": [f.model_dump(mode="json") for f in run.warnings],
-            "results": [r.model_dump(mode="json") for r in run.results],
-        },
-        indent=2,
-        sort_keys=True,
-    )

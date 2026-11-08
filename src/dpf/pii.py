@@ -25,7 +25,6 @@ from dpf.sql.analysis import ColumnRef, ProjectAnalysis
 CLASSIFICATION_RANK = {"public": 0, "internal": 1, "confidential": 2, "pii": 3, "restricted": 4}
 # Source tags that demand a minimum classification downstream, and what that classification is.
 TAG_CLASSIFICATION = {"pii": "pii", "restricted": "restricted"}
-DEFAULT_FORBIDDEN = ("restricted",)
 DIRECT = "direct"
 INDIRECT = "indirect"
 
@@ -144,14 +143,11 @@ class Tracer:
 
 
 def forbidden_tags(project: Project) -> set[str]:
-    """The tags that `lineage.policy` forbids from reaching any output, per the pipeline."""
-    from dpf.pipeline import effective_pipeline
+    """The tags that `lineage.policy` forbids from reaching any output, per its plugin options."""
+    from dpf.plugins.builtin.lineage import LineagePolicyConfig
 
-    for stage in effective_pipeline(project).stages:
-        for gate in stage.gates:
-            if gate.uses == "lineage.policy":
-                return set(gate.with_.get("forbidden_tags", DEFAULT_FORBIDDEN))
-    return set(DEFAULT_FORBIDDEN)
+    options = next((p.options for p in project.config.plugins if p.builtin == "lineage"), {})
+    return set(LineagePolicyConfig.model_validate(options).forbidden_tags)
 
 
 def _rank(classification: str) -> int:

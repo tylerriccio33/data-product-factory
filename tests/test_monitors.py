@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 import sqlglot
-from support import copy_demo, load
+from support import load
 
 from dpf.codegen import compile_product, render_bundle
 from dpf.monitors import MONITORS_JSON, MONITORS_SQL, expected_monitor_ids
@@ -61,9 +61,8 @@ def test_givenBundle_whenManifestRead_thenMonitorFilesAreListed(root: Path) -> N
     assert {MONITORS_JSON, MONITORS_SQL, "pii_lineage.json"} <= set(manifest["files"])
 
 
-def test_givenDefaultConfig_whenArtifactsUnset_thenMonitorsAreOn(tmp_path: Path) -> None:
-    from dpf.models import FactoryConfig
+def test_givenNoPluginConfig_whenLoading_thenTheMonitorsArtifactIsRegistered(root: Path) -> None:
+    from support import load, yaml_edit
 
-    config = FactoryConfig.model_validate({"name": "x", "environments": {"ci": {"catalog": "c"}}})
-    assert "monitors" in config.artifacts
-    assert copy_demo(tmp_path / "d").is_dir()
+    yaml_edit(root, "factory.yaml", lambda d: d.__setitem__("plugins", []))
+    assert load(root).registry.artifacts["monitors"].plugin == "builtin:core"

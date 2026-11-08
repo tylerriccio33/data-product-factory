@@ -1,222 +1,141 @@
 # Plugins
 
-A plugin adds gates, SQL lint rules, rule documentation, catalog adapters, reporters, artifact
-generators, review rubrics, and hooks. `examples/banking/plugins/bank_policy.py` and
-`examples/banking/tools/check_owner.py` are the working examples used below.
+Every check is a plugin. sqlfluff is a plugin, model review is a plugin, the DuckDB test run is a
+plugin, and so is every rule in [RULES.md](RULES.md). The ones that ship with dpf are always on;
+the plugins you list in `factory.yaml` are added on top. There is no separate pipeline to
+configure: a gate that a plugin registers runs.
 
-## The contract
+`examples/banking/plugins/bank_policy.py` and `examples/banking/tools/check_owner.py` are the working
+examples used below.
 
-**One import.** A plugin imports everything it needs from `dpf.plugins` and nothing else from
-`dpf`. The loader parses the plugin's source and raises `PluginError`, naming the file and line,
-for any other `dpf.*` import (`import dpf.x`, `from dpf.x import y`, `from dpf import x`, and
-string literals passed to `import_module` / `__import__`). Python can't be fully sandboxed, so this
-does not catch a module name built at runtime, attribute access through `sys.modules`, or a helper
-module the plugin imports (only the plugin's own source file, or for a package every `.py` file in
-it, is scanned). It guards against accidents; the rest is on the author.
+## The model
 
-**Peers of the core checks: read everything, change nothing.** A plugin gate, lint rule or artifact
-generator can see all that a built-in check sees: every product, the dependency graph, every query
-as written, the compiled plan, the sources, the contracts. It sees them through frozen views
-defined in `dpf.plugins`, never through the factory's own `Project`, `Product` or analyses, so those
-can change without breaking plugins. The one difference from a built-in is the type of the
-context, not the information in it. See [What plugins can see](#what-plugins-can-see).
+A plugin is a Python module with two things:
 
-**Registration only.** `register(registry, options)` receives a `PluginRegistry`: the `add_*`
-methods and nothing else (no lookups, no view of other plugins). Each is checked at registration and
-raises `PluginError` naming the plugin: a gate must subclass `Gate`, define a string `id`, implement
-`run`, and have a pydantic `Config`; everything else must be callable (a `Rubric` must be a
-`Rubric`). A duplicate id, including a rule documentation id, is an error unless the plugin sets
-`override: true`. Third-party ids get no special namespace: they collide with built-ins the same
-way, so prefix yours (`bank.`, `BANK001`).
+```python
+from dpf.plugins import Gate, GateContext, Finding, Registry, RuleDoc
+
+DPF_API_VERSION = 2
+
+
+def register(registry: Registry, options: dict) -> None:
+    registry.add_gate(...)
+    registry.add_lint_rule(...)
+```
+
+`register` receives the factory's one `Registry` and the plugin's `options` from `factory.yaml`.
+The built-in plugins in `src/dpf/plugins/builtin/` are written exactly this way and loaded through
+the same function.
+
+**Load order.** Built-in plugins (in the order of `BUILTINS`), then installed entry points, then the
+`plugins:` list in `factory.yaml`, in list order. Gates run in that order too, once per product.
+
+**Built-in plugins.** All always on:
+
+| Plugin | Registers | Options |
+| --- | --- | --- |
+| `core` | the `yaml` catalog adapter, the `catalog`, `docs`, `monitors` and `pii_lineage` artifacts, framework rules (`GATE*`, `LOAD*`, `HOOK001`) | none |
+| `sql_lint` | `sql.lint` and every built-in SQL lint rule | none |
+| `contract` | `contract.schema`, `contract.consumers` | none |
+| `codegen` | `codegen.verify` | none |
+| `lineage` | `lineage.policy` | `forbidden_tags` (default `[restricted]`) |
+| `grain` | `grain.proof` | none |
+| `sla` | `sla.budget` | none |
+| `docs` | `docs.coverage`, `docs.examples` | `required_sections`, `min_description_length` (15), `min_use_cases` (2) |
+| `fluff` | `sql.fluff` | `rules`, `exclude_rules`, `max_line_length`, `config` (see [RULES.md](RULES.md)) |
+| `runtime` | `runtime.duckdb` | none |
+| `command` | one gate per command | `{<gate id>: {run, timeout_seconds, rule}}` (default none) |
+| `review` | the `semantic` and `adversarial` rubrics; one `review.<rubric>` gate per rubric | `rubrics` (default none) |
+
+Built-ins cannot be turned off. Give one options with a `builtin:` entry, which configures it in
+place (it is not loaded twice, and naming a built-in twice is an error):
+
+```yaml
+plugins:
+  - path: plugins/bank_policy.py
+    options: {money_suffixes: [_balance, _amount, _limit]}
+  - builtin: lineage
+    options: {forbidden_tags: [restricted]}
+  - builtin: command
+    options:
+      bank.owner_directory: {run: [python3, tools/check_owner.py, "{product_dir}"]}
+  - builtin: review
+    options: {rubrics: [semantic, adversarial, fair_lending]}
+
+severity: {SQL015: error}   # rule id -> error | warning | info, for any plugin's findings
+```
+
+Invalid options are a `PluginError` at load (exit 2), naming the plugin.
+
+**Adding a built-in.** Write `src/dpf/plugins/builtin/<name>.py` with `register(registry, options)`
+and add `<name>` to `BUILTINS` in `src/dpf/plugins/builtin/__init__.py`. That is all: it is now on
+for every project. If the module imports only `dpf.plugins`, add it to `PUBLIC_ONLY` too
+(`tests/test_plugin_parity.py` checks that list).
+
+## The API
+
+`dpf.plugins` is the one module a plugin may import from dpf. It exports the plugin classes and
+re-exports the factory's real types, so a plugin reads exactly what a built-in check reads: there
+are no copies or views.
+
+| Name | What it is |
+| --- | --- |
+| `Gate` | Base class: `id`, `run(ctx: GateContext)`, optional `summary`, `kind`, `needs` |
+| `GateContext` | `project`, `product`, `project_analysis`, `analysis` (this product's), `env`, `gate_id`, `compiled()`, `bundle()`, `finding(...)` |
+| `LintContext` | The same, plus `model` (a `ModelAnalysis`); `finding(rule, message, severity, node=, hint=, line=)` locates the finding in the model file |
+| `ArtifactContext` | The same, plus `compiled` (the `CompiledProduct` the artifact joins) |
+| `Registry` | `add_gate`, `add_lint_rule`, `add_rule_doc`, `add_catalog_adapter`, `add_artifact`, `add_rubric`, `add_hook`; `rubric(id)` and `catalog_adapter(name)` look things up |
+| `Project`, `Product`, `ModelFile` | The loaded project: `products`, `catalogs`, `config`, `registry`, `topo_order`, `upstream()`, `consumers()`, `closure()`, `source_table()`; per product `spec`, `contract`, `models`, `readme`, `rel_dir` |
+| `ProjectAnalysis`, `ProductAnalysis`, `ModelAnalysis`, `Ref`, `ColumnRef` | The static analysis: per model `ast`, `qualified`, `refs`, `columns`, `types`, `lineage`, `row_influence`, `keys`, and `name`, `path`, `sql` |
+| `CompiledProduct`, `CompiledModel`, `CompiledCheck`, `Naming` | The compiled plan: models in build order with their SQL, the statements, the checks, and physical names (`naming.published(product, table)`) |
+| `Contract`, `ContractOutput`, `ContractColumn`, `ProductSpec`, `SourceCatalog`, `SourceTable`, `SourceColumn`, `StreamConfig` | The YAML models |
+| `Finding`, `Severity`, `Status`, `GateKind`, `GateOutcome`, `GateResult`, `PipelineRun` | Results |
+| `RuleDoc`, `Rubric`, `Criterion`, `PipelineEvent`, `LintRule`, `ArtifactGenerator`, `PluginError`, `CatalogAdapter`, `node_line`, `format_duration`, `API_VERSION` | The rest |
+
+**Read, never write.** The contexts hold the factory's own objects. Nothing stops a plugin from
+mutating them, and one that does breaks determinism for every check after it. Treat everything
+as read-only; take a copy (`ast.copy()`) before transforming anything.
+
+**One import.** The loader parses a user plugin's source and raises `PluginError`, naming the
+file and line, for any `dpf.*` import other than `dpf.plugins` (`import dpf.x`, `from dpf.x import
+y`, `from dpf import x`, and string literals passed to `import_module` / `__import__`). It does not
+catch a module name built at runtime or a helper module the plugin imports; it guards against
+accidents. Built-in plugins may also import factory helpers that are not in the API (codegen, the
+SQL analysis internals, the runtime); `PUBLIC_ONLY` lists the ones that don't.
+
+**API version.** Every plugin sets `DPF_API_VERSION = 2`, and the factory requires an exact match.
+The version changes only when something in `dpf.plugins.__all__` changes incompatibly.
+
+**Duplicates.** Registering an id that already exists (a gate, lint rule, rule doc, catalog
+adapter, artifact, or rubric) raises `PluginError` naming both plugins. Prefix your ids (`bank.`,
+`BANK001`). `override: true` on a plugin entry lets that plugin replace earlier registrations,
+built-ins included. Hooks always append.
+
+## Extension points
 
 | Extension point | You implement | You register with | It must guarantee |
 | --- | --- | --- | --- |
-| Gate | Subclass `Gate`: `id`, `run(ctx: GateContext) -> GateOutcome \| Iterable[Finding]`, optional `Config`, `kind` | `add_gate(GateClass)` | Same inputs, same findings (for `kind = DETERMINISTIC`). Reads only `ctx` and files under the project root. No side effects. A raise becomes `ERRORED` (`GATE000`), not a crash. |
-| Lint rule | `fn(LintContext) -> Iterable[Finding]` | `add_lint_rule(rule_id, fn, doc=None)` | Pure and deterministic, one call per model. |
-| Rule docs | `RuleDoc(id, summary, explanation, fix)` | `add_rule_doc(doc)` | One doc per rule id; a repeat needs `override`. |
-| Catalog adapter | `fn(name, options, root) -> SourceCatalog` | `add_catalog_adapter(name, fn)` | Deterministic for the same files; read-only. |
-| Reporter | `fn(RunSummary) -> str` | `add_reporter(name, fn)` | Pure: returns text, writes nothing. |
-| Artifact generator | `fn(ArtifactContext) -> {relative path: content}` | `add_artifact(name, fn)` | Deterministic (`codegen.verify` checks); no I/O; cannot overwrite `01_`-`04_` files or `manifest.json`. |
-| Rubric | `Rubric(id, title, instructions, criteria=[Criterion(...)])` | `add_rubric(rubric)` | Static data. |
-| Hook | `fn(GateResult)` or `fn(RunSummary)`, per event | `add_hook(PipelineEvent.X, fn)` | Observes only. It gets a private copy; if it raises, the run continues and the error is reported as a `HOOK001` warning. |
-| External tool | An executable speaking JSON, SARIF, or an exit code | `uses: command` in the pipeline | See [External tool](#4-external-tool-command-gate). |
+| Gate | Subclass `Gate`: `id`, `run(ctx) -> GateOutcome \| Iterable[Finding]` | `add_gate(GateClass)` | Same inputs, same findings (for `kind = DETERMINISTIC`). No side effects. A raise becomes `ERRORED` (`GATE000`), not a crash. |
+| Lint rule | `fn(LintContext) -> Iterable[Finding]` | `add_lint_rule(rule_id, fn, doc=None)` | Pure and deterministic; runs once per model inside `sql.lint`. |
+| Rule docs | `RuleDoc(id, summary, explanation, fix)` | `add_rule_doc(doc)` | One doc per rule id. Shown by `dpf done --explain RULE`. |
+| Catalog adapter | `fn(name, options, root) -> SourceCatalog` | `add_catalog_adapter(name, fn)` | Deterministic; read-only. Used by `catalogs: {x: {adapter: name, ...}}`. |
+| Artifact | `fn(ArtifactContext) -> {relative path: content}` | `add_artifact(name, fn)` | Deterministic (`codegen.verify` checks); added to every bundle; cannot overwrite `01_`-`04_` or `manifest.json`. |
+| Rubric | `Rubric(id, title, instructions, criteria)` | `add_rubric(rubric)` | Static data, for the `review` plugin's `rubrics` option. |
+| Hook | `fn(GateResult)` or `fn(PipelineRun)` | `add_hook(PipelineEvent.X, fn)` | Observes only. It gets a private copy; if it raises, the run goes on and the error is a `HOOK001` warning. |
 
-**API version.** Every plugin sets `DPF_API_VERSION = 1`, and the factory requires an exact match.
-A plugin written for another version fails at load with a clear error rather than half working.
-The version changes only when something in `dpf.plugins.__all__` changes incompatibly. Anything not
-exported by `dpf.plugins` is not part of the API.
+Gate class attributes:
 
-**Dependency direction.** Plugins depend on `dpf.plugins`; the factory (pipeline, built-in gates,
-project loading) depends on `dpf.plugins`. `dpf.plugins.bridge` (the factory side of the views) is the only module that reads the core's objects, and plugins never import it. `dpf.plugins` otherwise depends on the factory only for a few names
-imported lazily (`Rubric`, `Criterion`, `CatalogAdapter`, the source catalog models) and for
-`load_registry`, which imports the built-ins at call time.
-`tests/test_plugin_boundary.py` checks this on the source.
-
-## What plugins can see
-
-Gates, lint rules and artifact generators all get the same three things, through one shape:
-`ctx.project` (everything), `ctx.product` (the product being checked), and `ctx.env`. A lint rule also
-has `ctx.model`; a gate has `ctx.config`, `ctx.gate_id`, `ctx.finding(...)` and `ctx.bundle()`; an
-artifact generator has `ctx.options`. Every context has `ctx.plan()` (this product's plan in
-`ctx.env`), `ctx.read_text(relpath)` and `ctx.list_files(glob)`.
-
-**The guarantee.** Everything is read-only with no side effects. Views are frozen dataclasses holding
-tuples and read-only mappings. Anything mutable that you ask for is a private copy (`model.ast`,
-`product.pii_report()`), so editing it has no effect on the factory or on other plugins. A plugin
-has no way to write to the project, and must not (a gate that writes files breaks determinism).
-Everything below is covered by `API_VERSION`; the sqlglot tree in `model.ast` is sqlglot's API.
-
-| Type | What it gives you |
-| --- | --- |
-| `ProjectInfo` (`ctx.project`) | `root`, `products` (all of them, built on first access), `product(name)`, `topo_order`, `upstream(name)`, `consumers(name)`, `closure(name)`, `environments` (`EnvironmentInfo`), `catalogs` (`CatalogInfo`, all source tables), `source("catalog.table")`, `default_env`, `read_text(relpath)`, `list_files(glob)` |
-| `ProductInfo` | `name`, `version`, `owner`, `domain`, `description`, `tags`, `use_cases`, `rel_dir`, `readme`, `outputs`, `sla`, `models`, `consumed_sources`, `consumed_products`, `lineage` (terminal), `grain_proofs`, `pii_report()`, `plan(env=None)` |
-| `OutputInfo` / `ColumnInfo` / `CustomCheckInfo` | The full contract: `grain`, `min_rows`, table layout (`partitioning`, `sorted_by`, `format`), custom checks; per column `type`, `nullable`, `classification`, `description`, `accepted_values`, `min`, `max`, `references` |
-| `ModelInfo` | `name`, `path`, `sql` (exactly as written, comments included), `lines`, `ast` (a copy), `refs`, `columns`, `types` (inferred), `lineage` (direct), `row_influence`, `keys` (provable unique column sets), `comments`, `grep(regex)`, `rendered_sql(env=None)` |
-| `PlanInfo` (`ctx.plan()`) | `env`, `models` (in build order, each with `rendered_sql`), `setup_statements`, `build_statements`, `publish_statements`, `checks`, `core_files` (`01_`-`04_`), and name resolution: `published_name`, `staging_name`, `intermediate_name`, `source_name` |
-| `SourceInfo` | `name`, `physical`, `kind`, `modeled`, `description`, `primary_key`, `freshness_sla`, `stream` (`event_time`, `allowed_lateness`), `columns` (with `tags`) |
-| `GrainProof` | `output`, `grain`, `proven` (False means no proof was found, not that the grain is wrong), `provable_keys` |
-| `RunSummary` | What hooks and reporters get: `exit_code`, `results`, `load_findings`, `warnings`, `for_product(name)` |
-
-**Comments and grep.** `model.comments` returns every comment with `line`, `column`, `text` and
-`kind`. `model.grep(regex)` returns `GrepMatch(line, column, text, line_text, region)` where `region`
-is `code`, `string` or `comment`. Both come from a small SQL lexer that understands `'strings'`,
-`"identifiers"` (a doubled quote escapes) and both comment styles, so a `--` inside a string is not a
-comment. A quoted identifier counts as code. A regex that spans regions is classified by where it
-starts.
-
-**Line numbers.** Nodes of `model.ast` carry their source line; `node_line(node)` reads it, and
-`ctx.finding(rule, message, node=node)` on a `LintContext` uses it. Pass `line=` to override.
-
-**Files.** `read_text` and `list_files` work on anything under the project root and raise
-`PluginError` for a path that escapes it (`..`, absolute paths, symlinks out). `.git`,
-`.venv` and `__pycache__` are skipped by `list_files`.
-
-**Plan and bundle.** `plan.core_files` is the four generated SQL files. `GateContext.bundle()` is the
-complete bundle, artifacts included. An artifact generator cannot see the bundle it contributes to
-(that would recurse), only `plan.core_files`.
-
-**Cost.** Views are built lazily and shared across a run: the plan, rendered SQL, grain proofs and
-PII report are computed the first time something asks for them.
-
-**Not exposed.** Expression-level type inference (the built-in `integer_division` rule uses it;
-`model.types` covers output columns only), the `qualified` AST, and the manifests.
-
-## The five forms
-
-Plugins are loaded in this order: built-ins, installed entry points, then the `plugins:` list in
-`factory.yaml`, in list order. A plugin that loads later cannot silently replace an earlier
-registration (see `override`).
-
-### 1. Local file (`path`)
-
-```yaml
-plugins:
-  - path: plugins/bank_policy.py          # relative to the project root
-    options: {money_suffixes: [_balance, _amount, _limit]}
-```
-
-The file is imported directly. It must define `DPF_API_VERSION = 1` and
-`register(registry, options)`. `options` is the dict from `factory.yaml`. Scaffold one with
-`dpf init --plugin <name>`, which writes `plugins/<name>.py` with a working lint rule (it flags every
-model with no leading comment) and prints the `plugins:` entry to add to `factory.yaml`.
-
-### 2. Importable module (`module`)
-
-```yaml
-plugins:
-  - module: acme_dpf_rules
-    options: {}
-```
-
-Imported with `importlib.import_module`, so it must be on the Python path. Same contract as a file.
-
-### 3. Entry point (`dpf.plugins`)
-
-A pip-installed package declares:
-
-```toml
-[project.entry-points."dpf.plugins"]
-acme = "acme_dpf_rules"
-```
-
-The entry point must load to a module with `DPF_API_VERSION` and `register`. Entry points receive an
-empty `options` dict. Set `entry_points: false` in `factory.yaml` to ignore installed entry points.
-They are registered under the name `entry-point:<name>`.
-
-### 4. External tool (`command` gate)
-
-Not a Python plugin: the built-in `command` gate runs any executable as a gate. Use it from the
-pipeline, with `uses: command`. From the banking example:
-
-```yaml
-- uses: command
-  id: bank.owner_directory          # give each command gate its own id
-  with:
-    run: [python3, tools/check_owner.py]
-    format: dpf
-```
-
-`with` options:
-
-| Option | Default | Meaning |
+| Attribute | Default | Meaning |
 | --- | --- | --- |
-| `run` | required | argv list, or a string split with `shlex`. No shell is used. The command runs from the project root. |
-| `format` | `dpf` | `dpf`, `sarif`, or `exit-code`. |
-| `timeout_seconds` | `120` | A timeout produces an `EXT002` finding. |
-| `rule` | `EXT001` | Rule ID for `exit-code` failures, and the default for findings that omit `rule`. |
+| `id` | required | Unique gate id, as shown in results and selected with `dpf lint -g`. |
+| `summary` | `""` | One line about the gate. |
+| `kind` | `DETERMINISTIC` | `DETERMINISTIC`, `EXTERNAL` (outside tooling), `RUNTIME` (runs the bundle), or `AGENTIC`. `dpf lint` skips `RUNTIME` and `AGENTIC` gates; `dpf done` runs all. |
+| `needs` | `()` | Ids of gates registered earlier. If one failed, errored, or is blocked, this gate is `blocked` (`GATE001`). Needing an unregistered gate is a `PluginError`. |
 
-`run` placeholders: `{product}`, `{product_dir}`, `{bundle_dir}`, `{version}`. Before the tool runs,
-the product's bundle is compiled and written to `target/<env>/<product>/`, so `{bundle_dir}` is
-populated.
-
-Input on stdin is JSON:
-
-```json
-{"api_version": 1, "product": "...", "version": "...", "product_dir": "products/x",
- "contract": {...}, "models": {"name": {"path": "...", "sql": "..."}}, "lineage": {...}}
-```
-
-Output formats:
-
-- `dpf`: stdout is JSON `{"findings": [...], "metrics": {...}}`. Each finding has `message`
-  (required), and optionally `rule` (default `rule` option), `severity` (`error`, `warning`,
-  `info`; default `error`), `file`, `line`, `column`, `hint`. `metrics` is optional.
-  Invalid JSON or an invalid finding gives `EXT002`.
-- `sarif`: stdout is a SARIF 2.1 document. Each result becomes a finding: `ruleId` (default: the
-  `rule` option), `level` (`error`, `warning`, `note` map to error, warning, info; anything else
-  is a warning), `message.text`, and the first location's file and start line.
-- `exit-code`: exit 0 passes. Any other exit is one error finding (`rule` option) containing the
-  last 2000 characters of stdout and stderr.
-
-A tool that cannot start or times out gives `EXT002`. The exit code of a `dpf` or `sarif` tool is
-not used; only the JSON counts.
-
-### 5. `override: true`
-
-```yaml
-plugins:
-  - path: plugins/my_lint.py
-    override: true
-```
-
-Registering an ID that already exists (a gate, lint rule, catalog adapter, reporter, artifact
-generator, or rubric) raises `PluginError`, naming both plugins. `override: true` on a plugin lets
-that plugin replace existing registrations. It applies to that plugin only, and only to the `add_*`
-methods that check for conflicts, including `add_rule_doc` (`add_hook` always appends).
-
-## Registering and writing
-
-`register(registry, options)` receives a `PluginRegistry` and the `options` dict from `factory.yaml`.
-Validate options with a pydantic model so typos fail at load, and pass them to the
-gate by building the class from them rather than through module globals. The banking plugin does
-this:
+Options reach a gate through `register`: validate them with a pydantic model so typos fail at
+load, and build the gate class from them. The banking plugin does this:
 
 ```python
-from dpf.plugins import Gate, GateContext, PipelineEvent, PluginRegistry, RuleDoc
-
-DPF_API_VERSION = 1
-
-
 class BankOptions(BaseModel):
     model_config = ConfigDict(extra="forbid")
     money_suffixes: list[str] = ["_balance", "_amount"]
@@ -227,114 +146,61 @@ def money_is_decimal_gate(suffixes: list[str]) -> type[Gate]:
 
     class MoneyIsDecimalGate(Gate):
         id = "bank.money_is_decimal"
-        summary = "Money columns must be DECIMAL, since floats can't represent cents exactly"
 
         def run(self, ctx: GateContext) -> Iterator[Finding]:
-            for name, output in sorted(ctx.product.outputs.items()):
+            for name, output in sorted(ctx.product.contract.outputs.items()):
                 for column in output.columns:
-                    if column.name.endswith(money) and not column.type.upper().startswith(
-                        "DECIMAL"
-                    ):
+                    if column.name.endswith(money) and not column.type.startswith("DECIMAL"):
                         yield ctx.finding("BANK002", f"{name}.{column.name} is {column.type}")
 
     return MoneyIsDecimalGate
 
 
-def register(registry: PluginRegistry, options: dict) -> None:
+def register(registry: Registry, options: dict) -> None:
     config = BankOptions.model_validate(options)
     registry.add_gate(money_is_decimal_gate(config.money_suffixes))
     registry.add_lint_rule("bank.no_sensitive_names", no_sensitive_names, RuleDoc("BANK001", "..."))
-    registry.add_rule_doc(RuleDoc("BANK002", "A money column isn't DECIMAL"))
     registry.add_artifact("masked_views", masked_views)
     registry.add_rubric(FAIR_LENDING)
 ```
 
-| Method | Registers | Notes |
+## Where plugins come from
+
+1. **Local file**: `- path: plugins/bank_policy.py` (relative to the project root). Scaffold one with
+   `dpf init --plugin <name>`, which writes a working lint rule and prints the entry to add.
+2. **Importable module**: `- module: acme_dpf_rules`, imported with `importlib`.
+3. **Entry point**: a pip-installed package declaring
+   `[project.entry-points."dpf.plugins"] acme = "acme_dpf_rules"`. Entry points get empty options and
+   are named `entry-point:<name>`. `entry_points: false` in `factory.yaml` ignores them.
+4. **Built-in**: `- builtin: <name>`, options only (see above).
+
+## External tools: the `command` plugin
+
+Any executable, in any language, as a gate. Each entry under the plugin's options is one gate:
+
+| Key | Default | Meaning |
 | --- | --- | --- |
-| `add_gate(GateClass)` | A pipeline gate | Use it in the pipeline with `uses: <id>`. |
-| `add_lint_rule(rule_id, fn, doc=None)` | A SQL lint rule | `fn(LintContext) -> Iterable[Finding]`, run per model inside `sql.lint`. `rule_id` is the registry key (e.g. `bank.no_sensitive_names`); the finding's `rule` is separate. An optional `RuleDoc` is registered too. |
-| `add_rule_doc(RuleDoc)` | Docs for a rule (`docs/RULES.md`) | `RuleDoc(id, summary, explanation="", fix="")`. |
-| `add_catalog_adapter(name, adapter)` | A source catalog adapter | `adapter(name, options, root) -> SourceCatalog`. Used by `catalogs: {x: {adapter: name, ...}}`; the extra keys are passed as `options`. Built-in: `yaml`. |
-| `add_reporter(name, fn)` | An output format | `fn(RunSummary) -> str`, selected with `--format name`. Built-in: `text`, `json`, `sarif`, `junit`, `github`. |
-| `add_artifact(name, generator)` | A bundle file generator | `generator(ArtifactContext) -> {relative path: content}`. Enable with `artifacts: [catalog, docs, name]` in `factory.yaml`. |
-| `add_rubric(Rubric)` | A review rubric | Used by `review.agent` with `with: {rubric: <id>}`. |
-| `add_hook(event, fn)` | An event hook | `PipelineEvent.GATE_FINISHED`: `fn(GateResult)`. `PipelineEvent.PIPELINE_FINISHED`: `fn(RunSummary)`. |
+| `run` | required | argv list, or a string split with `shlex`. No shell; it runs from the project root. |
+| `timeout_seconds` | `120` | A timeout is `EXT002`. |
+| `rule` | `EXT001` | Rule id of the finding a non-zero exit produces. |
 
-## Writing a gate
+Placeholders in `run`: `{product}`, `{product_dir}`, `{bundle_dir}`, `{version}`. The product's
+bundle is written to `target/<env>/<product>/` first. Exit 0 passes; any other exit is one error
+finding containing the last 2000 characters of the tool's output. A tool that cannot start or
+times out is `EXT002`.
 
-`run` returns either an iterable of `Finding` or a `GateOutcome(findings, metrics, status)`. A gate runs once per product. If `run` raises, the gate is recorded as `errored`
-with a `GATE000` finding, and the factory continues.
+## Model review: the `review` plugin
 
-Gate class attributes:
-
-| Attribute | Default | Meaning |
-| --- | --- | --- |
-| `id` | required | The name used in `uses:`. |
-| `summary` | `""` | Describes the gate. |
-| `kind` | `GateKind.DETERMINISTIC` | `DETERMINISTIC` (pure function of its inputs), `AGENTIC` (outside judgement), or `EXTERNAL` (may not be reproducible). |
-| `Config` | `EmptyConfig` | A pydantic model validating the gate's `with:` block. Use `extra="forbid"`. Validated for the whole pipeline before anything runs. |
-
-A lint rule is a function instead of a gate: `fn(ctx: LintContext)` yields `Finding`s and runs
-inside `sql.lint`. `ctx.model.ast` is the parsed statement.
-
-## Pipeline configuration
-
-By default the pipeline is the built-in `static` stage (see [RULES.md](RULES.md)).
-Define `pipeline:` in `factory.yaml` to replace it entirely, as the banking example does.
-
-```yaml
-pipeline:
-  stages:
-    - name: static
-      continue_on_failure: false    # default; a failed stage holds back later stages
-      gates:
-        - uses: sql.lint
-        - uses: contract.schema
-          needs: [sql.lint]
-        - uses: lineage.policy
-          needs: [sql.lint]
-          with: {forbidden_tags: [restricted]}
-    - name: review
-      gates:
-        - uses: review.agent
-          id: review.fair_lending
-          needs: [review.adversarial]
-          tags: [model-input]
-          allow_failure: false
-          with: {rubric: fair_lending}
-```
-
-Gate entries:
-
-| Key | Meaning |
-| --- | --- |
-| `uses` | Registered gate ID. |
-| `id` | Unique ID for this entry. Defaults to `uses`. Required when the same gate appears twice (duplicate IDs are a config error). |
-| `with` | Config for the gate's `Config` model. Unknown keys are errors. |
-| `needs` | IDs of earlier entries. If one failed, errored, or is blocked, this one is `blocked` and not run. Must refer to an earlier gate. |
-| `severity` | `{RULE: error\|warning\|info}` overrides, applied after caching. |
-| `products` | Only run for these product names. |
-| `tags` | Only run for products with at least one of these tags in `product.yaml`. |
-| `allow_failure` | A failed result becomes passed, with its errors downgraded to warnings. |
-
-Stages run in order for each product. If a gate in a stage fails or errors and the stage has
-`continue_on_failure: false` (the default), gates in later stages are `blocked`. `continue_on_failure:
-true` lets later stages run. `dpf lint` runs every stage except the `runtime.duckdb` and
-`review.agent` gates; `dpf done` runs every gate (the DuckDB run is `dpf test`'s own). A `profiles:`
-key from older factory.yaml files is accepted and ignored.
-
-`review.agent` is a stub: it checks that its rubric exists (`with: {rubric: <id>}`) and reports a
+A stub for agent review: each `review.<rubric>` gate checks that its rubric exists and reports a
 skipped result (`REVIEW001`, info). It never passes and never fails a run; `dpf done` lists it as
-`[-] Agent review: stub, not run`, uncounted.
+`[-] Agent review: stub, not run`, uncounted. An unknown rubric makes the gate error, which is an
+open item.
 
 ## How `dpf done` groups gates
 
-`dpf done` turns gate results into a checklist. `sql.lint`, `sql.fluff`, `grain.proof`,
-`contract.schema`, and `contract.consumers` are "Lint clean"; `docs.*` is "Docs complete";
-`lineage.policy` is "PII classified"; `sla.budget` is "SLA and monitors"; `codegen.verify` is
-"Bundle up to date". Every other gate, including plugin and `command` gates, is "Custom rules", so
-a plugin gate never disappears from the checklist. A gate that crashes is an open item. Give each
-finding a `hint`: it is what `dpf done` prints as the fix. A plugin's `RuleDoc` is shown by
-`dpf done --explain RULE`.
-
-Gate config, unknown gate IDs, and bad `needs` are validated before anything runs.
+`sql.lint`, `sql.fluff`, `grain.proof`, `contract.schema` and `contract.consumers` are "Lint
+clean"; `docs.*` is "Docs complete"; `lineage.policy` is "PII classified"; `sla.budget` is "SLA and
+monitors"; `codegen.verify` is "Bundle up to date"; any `RUNTIME` gate is "Tests pass"; any
+`AGENTIC` gate is "Agent review". Every other gate, including your plugin's and `command` gates, is
+"Custom rules", so a plugin gate never disappears from the checklist. A crashing gate is an open
+item. Give each finding a `hint`: it is what `dpf done` prints as the fix.

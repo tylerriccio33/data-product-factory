@@ -13,12 +13,12 @@ Run it with `uv run dpf ...`.
 
 Inner loop:
 
-1. `uv run dpf done --json` (or plain `dpf done`). Read `next` first: the one thing to do. Items
-   (`products[].items[]`, stable `id`s) carry `status` (`done`, `open`, `blocked`, `stub`, `na`) and
-   `findings[]` (`rule`, `message`, `file`, `line`, `hint`). Exit 0 means complete.
+1. `uv run dpf done`. Read the `Next:` line first: the one thing to do. Each item is `[x]` done,
+   `[ ]` open or blocked, or `[-]` a stub; an open item lists its findings (file:line, rule, fix).
+   Exit 0 means complete. Output is text only.
 2. Look up any rule you don't understand with `dpf done --explain RULE` (or `docs/RULES.md`).
-3. Do what `next` says (edit the file, run the command), then run `dpf done` again. `dpf lint
-   --format json` gives the raw gate results when you need them. A `blocked` item is waiting on
+3. Do what `Next:` says (edit the file, run the command), then run `dpf done` again. `dpf lint`
+   gives the raw gate results when you need them. A `blocked` item is waiting on
    the one it names. `[-] Agent review` is a stub: it has not run, and is never a pass.
 4. Other views: `dpf done PRODUCT --lineage [OUTPUT[.COLUMN]]`, `--pii`, `--graph`,
    `--catalog [SOURCE]`, `--diff [REF]` (suggested semver bump from the contract change).
@@ -45,7 +45,7 @@ Rules:
 - There is no way to accept a finding: fix it. If a rule is wrong for the product, tell the user.
 - Replace every `TODO(dpf)` the scaffold left (product.yaml, contract.yaml, the README, and the
   example catalog at `catalogs/example.yaml` with its fixture); each is a `DOC006` error.
-- Don't silence a rule with `severity` or `allow_failure` in `factory.yaml` to get a green run.
+- Don't silence a rule with `severity:` in `factory.yaml` to get a green run.
 - Exit codes: 0 clean, 1 findings to fix, 2 usage or config error (read the `error:` line),
   4 (`dpf test` only) a check failed so nothing was published.
 - Exit codes of `dpf done`: 0 complete, 1 something is open, 2 usage or config error.
@@ -64,6 +64,11 @@ uv run ruff format .
 uv run pyrefly check
 ```
 
-- Plugin API changes: `DPF_API_VERSION` / `API_VERSION` in `src/dpf/plugins/api.py`.
-- New rules need a `RuleDoc` (with a fix) and a row in `docs/RULES.md`.
+- Every check is a plugin. Built-ins live in `src/dpf/plugins/builtin/<name>.py`, each with
+  `register(registry, options)`, and all are always on. To add one: write the module and add its
+  name to `BUILTINS` in `src/dpf/plugins/builtin/__init__.py` (and to `PUBLIC_ONLY` if it imports
+  only `dpf.plugins`). Its rule docs go in the same module. There is no pipeline config to edit.
+- Plugin API changes: `API_VERSION` in `src/dpf/plugins/api.py`; the public surface is
+  `dpf.plugins.__all__`.
+- New rules need a `RuleDoc` (with a fix) in their plugin and a row in `docs/RULES.md`.
 - Behaviour must stay deterministic: same inputs, byte-identical bundle.

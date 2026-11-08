@@ -6,7 +6,6 @@ a check blocked publishing.
 
 from __future__ import annotations
 
-import json
 import os
 import sys
 from pathlib import Path
@@ -27,18 +26,16 @@ from dpf.codegen import (
 from dpf.contract_sync import sync_contract
 from dpf.errors import FactoryError
 from dpf.pipeline import LINT_SKIPS, run_pipeline
-from dpf.plugins.bridge import run_summary
 from dpf.project import Project, load_project
+from dpf.report import text_report
 from dpf.sql.analysis import ProjectAnalysis
 
 app = typer.Typer(no_args_is_help=True, add_completion=False, help="Data Product Factory")
 
 Products = Annotated[list[str] | None, typer.Argument(help="Products (default: all)")]
-Format = Annotated[str, typer.Option("--format", "-f", help="text, json, sarif, junit, github")]
 Output = Annotated[Path | None, typer.Option("--output", "-o", help="Write the report to a file")]
 Env = Annotated[str | None, typer.Option("--env", help="Environment from factory.yaml")]
 Gates = Annotated[list[str] | None, typer.Option("--gate", "-g", help="Only run these gates")]
-AsJson = Annotated[bool, typer.Option("--json", help="Print machine-readable JSON")]
 
 
 def _version(value: bool) -> None:
@@ -54,10 +51,6 @@ def _root(
     ] = False,
 ) -> None:
     """Data Product Factory: SQL and a YAML contract in, a checked Trino bundle out."""
-
-
-def _print(document: object) -> None:
-    typer.echo(json.dumps(document, indent=2, sort_keys=True, default=str))
 
 
 def _known(project: Project, products: list[str] | None) -> list[str]:
@@ -106,7 +99,6 @@ def init(
 @app.command()
 def lint(
     products: Products = None,
-    fmt: Format = "text",
     output: Output = None,
     env: Env = None,
     gate: Gates = None,
@@ -114,14 +106,14 @@ def lint(
         bool, typer.Option("--fix", help="Autofix sqlfluff style findings first")
     ] = False,
 ) -> None:
-    """Run every static, policy, and plugin gate over the products."""
+    """Run every static gate of every plugin over the products."""
     project = load_project()
     names = _known(project, products)
     if fix:
         _fix_style(project, names)
         project = load_project()
     run = run_pipeline(project, names, env, set(gate) if gate else None, LINT_SKIPS)
-    report = project.registry.reporter(fmt)(run_summary(run))
+    report = text_report(run)
     if output:
         output.write_text(report + "\n")
     else:
@@ -130,7 +122,7 @@ def lint(
 
 
 def _fix_style(project: Project, names: list[str]) -> None:
-    from dpf.gates.fluff import FluffConfig, build_config, fix_sql
+    from dpf.plugins.builtin.fluff import FluffConfig, build_config, fix_sql
 
     config = build_config(project.root, FluffConfig())
     for name in names:
@@ -145,9 +137,18 @@ def _fix_style(project: Project, names: list[str]) -> None:
 def run_tests(
     product: Annotated[str | None, typer.Argument(help="Product (default: all)")] = None,
     env: Env = None,
-    as_json: AsJson = False,
+    update_snapshots: Annotated[
+        bool,
+        typer.Option(
+            "--update-snapshots",
+            help="Write products/<product>/snapshots/<output>.csv from a run that published",
+        ),
+    ] = False,
 ) -> None:
     """Run a product's bundle on DuckDB with fixtures; publish only if no ERROR check fails.
+
+    A run that published is compared with products/<product>/snapshots/*.csv (exit 1 on a
+    mismatch); `--update-snapshots` writes them instead. Review the CSVs, then commit them.
 
     Exit 0 published, 1 could not run faithfully (missing fixtures, untranspilable SQL), 2 usage
     or missing duckdb, 4 an ERROR check returned rows so nothing was published.
@@ -162,12 +163,11 @@ def run_tests(
     analysis = ProjectAnalysis(project)
     reports = []
     for name in names:
-        reports.append(run_on_duckdb(project, analysis, name, env_name))
-    if as_json:
-        _print(reports[0].to_dict() if product else [r.to_dict() for r in reports])
-    else:
-        for report in reports:
-            _echo_test_report(report, env_name)
+        reports.append(run_on_duckdb(project, analysis, name, env_name, update_snapshots))
+    for report in reports:
+        _echo_test_report(report, env_name)
+        for path in report.written:
+            typer.echo(f"wrote {path.relative_to(project.root)}")
     codes = {r.exit_code for r in reports}
     raise typer.Exit(4 if 4 in codes else max(codes))
 
@@ -195,7 +195,6 @@ def sync(
         bool,
         typer.Option("--check", help="Write nothing; exit 1 if the contract or bundle is stale"),
     ] = False,
-    as_json: AsJson = False,
 ) -> None:
     """Update each contract from its SQL, then write each product's Trino bundle to target/.
 
@@ -234,23 +233,20 @@ def sync(
         entry["files"] = sorted(files)
         entry["directory"] = str(directory)
     stale = any(entry["stale"] for entry in report.values())
-    if as_json:
-        _print(report)
-    else:
-        for name, entry in report.items():
-            if check:
-                typer.echo(f"{name}: {'STALE' if entry['stale'] else 'up to date'}")
-                for problem in entry["stale"]:
-                    typer.echo(f"  {problem}")
-            else:
-                updated = " (contract updated)" if entry["stale"] else ""
-                typer.echo(f"{name}: {len(entry['files'])} files in {entry['directory']}{updated}")
-            if entry["unpublished"]:
-                typer.echo(
-                    f"  not published (intermediate): {', '.join(entry['unpublished'])}. "
-                    f"To publish one, add it under `outputs:` in "
-                    f"{project.products[name].rel_dir}/contract.yaml"
-                )
+    for name, entry in report.items():
+        if check:
+            typer.echo(f"{name}: {'STALE' if entry['stale'] else 'up to date'}")
+            for problem in entry["stale"]:
+                typer.echo(f"  {problem}")
+        else:
+            updated = " (contract updated)" if entry["stale"] else ""
+            typer.echo(f"{name}: {len(entry['files'])} files in {entry['directory']}{updated}")
+        if entry["unpublished"]:
+            typer.echo(
+                f"  not published (intermediate): {', '.join(entry['unpublished'])}. "
+                f"To publish one, add it under `outputs:` in "
+                f"{project.products[name].rel_dir}/contract.yaml"
+            )
     raise typer.Exit(1 if check and stale else 0)
 
 
@@ -268,7 +264,6 @@ def done(
         ),
     ] = None,
     env: Env = None,
-    as_json: AsJson = False,
     explain: Annotated[
         str | None, typer.Option("--explain", metavar="RULE", help="Explain a rule and its fix")
     ] = None,
@@ -306,34 +301,28 @@ def done(
     project = load_project()
     if mode is None:
         checklist = build_checklist(project, _known(project, positional[:1]), env)
-        _print(checklist.to_dict()) if as_json else typer.echo(render(checklist))
+        typer.echo(render(checklist))
         raise typer.Exit(checklist.exit_code)
-    _inspect(project, mode, positional, explain, as_json)
+    _inspect(project, mode, positional, explain)
 
 
-def _inspect(
-    project: Project, mode: str, positional: list[str], explain: str | None, as_json: bool
-) -> None:
+def _inspect(project: Project, mode: str, positional: list[str], explain: str | None) -> None:
     second = positional[1] if len(positional) > 1 else None
     if mode == "explain":
-        document: object = inspection.explain_rule(project, explain or "")
-        text = inspection.render_rule(document)  # type: ignore[arg-type]
-    elif mode == "lineage":
-        document = inspection.lineage_document(project, _known(project, positional[:1])[0], second)
-        text = inspection.render_lineage(document)  # type: ignore[arg-type]
-    elif mode == "pii":
-        document = inspection.pii_document(project, _known(project, positional[:1])[0], second)
-        text = inspection.render_pii(document)  # type: ignore[arg-type]
+        text = inspection.render_rule(inspection.explain_rule(project, explain or ""))
     elif mode == "graph":
-        document = inspection.graph_document(project)
-        text = inspection.render_graph(document)  # type: ignore[arg-type]
+        text = inspection.render_graph(inspection.graph_document(project))
     elif mode == "catalog":
-        document = inspection.catalog_document(project, positional[0] if positional else None)
-        text = inspection.render_catalog(document)  # type: ignore[arg-type]
+        ref = positional[0] if positional else None
+        text = inspection.render_catalog(inspection.catalog_document(project, ref))
     else:
-        document = inspection.diff_document(project, _known(project, positional[:1])[0], second)
-        text = inspection.render_diff(document)  # type: ignore[arg-type]
-    _print(document) if as_json else typer.echo(text)
+        build, show = {
+            "lineage": (inspection.lineage_document, inspection.render_lineage),
+            "pii": (inspection.pii_document, inspection.render_pii),
+            "diff": (inspection.diff_document, inspection.render_diff),
+        }[mode]
+        text = show(build(project, _known(project, positional[:1])[0], second))
+    typer.echo(text)
 
 
 def main() -> None:

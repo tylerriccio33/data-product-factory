@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import json
 import sys
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
@@ -12,7 +10,6 @@ from typer.testing import CliRunner
 
 from dpf import inspection
 from dpf.cli import app, main
-from dpf.pipeline import run_pipeline
 
 runner = CliRunner()
 
@@ -47,14 +44,15 @@ def test_lint_exits_one_on_findings_and_prints_the_fix(chdir_root: Path) -> None
 
 
 def test_lint_can_select_a_single_gate(chdir_root: Path) -> None:
-    result = invoke("lint", "--gate", "sla.budget", "--format", "json")
-    assert {r["gate_id"] for r in json.loads(result.output)["results"]} == {"sla.budget"}
+    result = invoke("lint", "--gate", "sla.budget")
+    assert "sla.budget" in result.output
+    assert "sql.lint" not in result.output
 
 
 def test_given_a_review_gate_when_linting_then_the_stub_is_left_to_done(chdir_root: Path) -> None:
-    result = invoke("lint", "customer_intel", "--gate", "review.semantic", "--format", "json")
+    result = invoke("lint", "customer_intel", "--gate", "review.semantic")
     assert result.exit_code == 0, result.output
-    assert json.loads(result.output)["results"] == []
+    assert "review.semantic" not in result.output
 
 
 def test_lint_fix_rewrites_style_findings(chdir_root: Path) -> None:
@@ -108,21 +106,16 @@ def test_sync_check_fails_when_the_product_changed_since_syncing(chdir_root: Pat
 
 
 def test_sync_check_fails_when_nothing_was_synced(chdir_root: Path) -> None:
-    result = invoke("sync", "--check", "--json")
+    result = invoke("sync", "--check")
     assert result.exit_code == 1
-    assert "does not exist" in json.loads(result.output)["customer_intel"]["stale"][0]
+    assert "does not exist" in result.output
 
 
-def test_sync_json_lists_files(chdir_root: Path) -> None:
-    result = invoke("sync", "customer_intel", "--json")
-    files = json.loads(result.output)["customer_intel"]["files"]
-    assert {
-        "01_setup.sql",
-        "02_build.sql",
-        "03_checks.sql",
-        "04_publish.sql",
-        "manifest.json",
-    } <= set(files)
+def test_sync_reports_how_many_files_it_wrote(chdir_root: Path) -> None:
+    result = invoke("sync", "customer_intel")
+    written = sorted(p.name for p in (chdir_root / "target" / "ci" / "customer_intel").iterdir())
+    assert f"customer_intel: {len(written)} files in" in result.output
+    assert {"01_setup.sql", "04_publish.sql", "manifest.json"} <= set(written)
 
 
 def test_sync_other_environments_apply_their_naming(chdir_root: Path) -> None:
@@ -254,13 +247,12 @@ def test_catalog_document(chdir_root: Path) -> None:
 
 def test_registry_shows_builtins_and_local_plugins(chdir_root: Path) -> None:
     registry = load(chdir_root).registry
-    assert registry.gates["sql.lint"].plugin == "builtin"
+    assert registry.gates["sql.lint"].plugin == "builtin:sql_lint"
     assert registry.gates["bank.money_is_decimal"].plugin == "plugins/bank_policy.py"
-    assert registry.gates["review.agent"].value.kind.value == "agentic"
-    assert registry.gates["command"].value.kind.value == "external"
+    assert registry.gates["review.semantic"].value.kind.value == "agentic"
+    assert registry.gates["bank.owner_directory"].value.kind.value == "external"
     assert "fair_lending" in registry.rubrics
     assert "masked_views" in registry.artifacts
-    assert {"text", "json", "sarif", "junit", "github"} <= set(registry.reporters)
 
 
 def test_init_in_a_bare_directory_creates_a_project_and_its_first_product(
@@ -298,9 +290,10 @@ def test_init_plugin_writes_a_rule_that_fires_once_enabled(chdir_root: Path) -> 
     config["plugins"].append({"path": "plugins/house.py"})
     (chdir_root / "factory.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
     add_model(chdir_root, CI, "bare", "SELECT customer_id FROM source.core.customers")
-    run = invoke("lint", "customer_intel", "--gate", "sql.lint", "--format", "json")
-    found = [f for r in json.loads(run.output)["results"] for f in r["findings"]]
-    assert [f["file"] for f in found if f["rule"] == "HOUSE001"] == [f"{CI}/models/bare.sql"]
+    run = invoke("lint", "customer_intel", "--gate", "sql.lint")
+    assert [line for line in run.output.splitlines() if "HOUSE001" in line] == [
+        f"      WARNING HOUSE001 {CI}/models/bare.sql:1: Model bare has no leading comment"
+    ]
 
 
 def test_main_turns_factory_errors_into_exit_code_two(
@@ -340,105 +333,18 @@ def test_load_errors_surface_through_lint_as_exit_one(chdir_root: Path) -> None:
     assert "LOAD001" in result.output
 
 
-# --- Reporters -----------------------------------------------------------------------
-
-
-def _broken(root: Path) -> None:
-    add_model(
-        root,
-        CI,
-        "eqnull",
-        "SELECT 1 AS x\nFROM source.core.customers\nWHERE closed_at = NULL\n",
-    )
-
-
-def test_json_report_is_valid_and_complete(chdir_root: Path) -> None:
-    _broken(chdir_root)
-    result = invoke("lint", "--format", "json")
-    document = json.loads(result.output)
-    assert document["exit_code"] == 1
-    rules = {f["rule"] for r in document["results"] for f in r["findings"]}
-    assert "SEM005" in rules
-    assert {"gate_id", "status", "findings", "product"} <= set(document["results"][0])
-
-
-def test_sarif_report_has_the_2_1_0_shape(chdir_root: Path) -> None:
-    _broken(chdir_root)
-    document = json.loads(invoke("lint", "--format", "sarif").output)
-    assert document["version"] == "2.1.0"
-    run = document["runs"][0]
-    assert run["tool"]["driver"]["name"] == "dpf"
-    hit = next(r for r in run["results"] if r["ruleId"] == "SEM005")
-    assert hit["level"] == "error"
-    assert hit["message"]["text"].startswith("[customer_intel]")
-    location = hit["locations"][0]["physicalLocation"]
-    assert location["artifactLocation"]["uri"] == f"{CI}/models/eqnull.sql"
-    assert location["region"]["startLine"] >= 1
-    # Bookkeeping is not reported as an alert.
-    assert not [r for r in run["results"] if r["ruleId"] in {"GATE001", "LINEAGE001"}]
-
-
-def test_sarif_never_points_at_generated_files(chdir_root: Path) -> None:
-    sub(chdir_root, f"{CI}/contract.yaml", "WHERE card_limit > 0", "WHERE card_limitx > 0")
-    document = json.loads(invoke("lint", "--format", "sarif").output)
-    for result in document["runs"][0]["results"]:
-        for location in result.get("locations", []):
-            assert not location["physicalLocation"]["artifactLocation"]["uri"].startswith("<")
-
-
-def test_junit_report_is_valid_xml_with_failures(chdir_root: Path) -> None:
-    _broken(chdir_root)
-    root = ET.fromstring(invoke("lint", "--format", "junit").output)
-    assert root.tag == "testsuites"
-    suites = {s.get("name"): s for s in root.findall("testsuite")}
-    assert set(suites) == {"customer_intel", "attrition_signals"}
-    failing = [
-        c for c in suites["customer_intel"].findall("testcase") if c.find("failure") is not None
-    ]
-    assert [c.get("name") for c in failing] == ["sql.lint"]
-    failure = failing[0].find("failure")
-    assert failure is not None
-    assert "SEM005" in (failure.text or "")
-    assert int(suites["customer_intel"].get("tests", "0")) == len(
-        suites["customer_intel"].findall("testcase")
-    )
-    blocked = [
-        c for c in suites["customer_intel"].findall("testcase") if c.find("skipped") is not None
-    ]
-    assert blocked
-
-
-def test_junit_marks_the_review_stub_as_skipped(chdir_root: Path) -> None:
-    from dpf.plugins.bridge import run_summary
-    from dpf.reporters import junit_report
-
-    run = run_pipeline(
-        load(chdir_root), ["customer_intel"], skip_uses=frozenset({"runtime.duckdb"})
-    )
-    root = ET.fromstring(junit_report(run_summary(run)))
-    skipped = [c.get("name") for c in root.iter("testcase") if c.find("skipped") is not None]
-    assert "review.semantic" in skipped
-
-
-def test_github_report_emits_workflow_commands(chdir_root: Path) -> None:
-    _broken(chdir_root)
-    lines = invoke("lint", "--format", "github").output.splitlines()
-    assert any(
-        line.startswith("::error file=") and "SEM005" in line and "[customer_intel]" in line
-        for line in lines
-    )
-    assert not any("GATE001" in line for line in lines)
+# --- The report --------------------------------------------------------------------
 
 
 def test_output_option_writes_the_report_to_a_file(chdir_root: Path) -> None:
-    target = chdir_root / "report.sarif"
-    result = invoke("lint", "--format", "sarif", "--output", str(target))
+    target = chdir_root / "report.txt"
+    result = invoke("lint", "--output", str(target))
     assert result.exit_code == 0
     assert result.output == ""
-    assert json.loads(target.read_text())["version"] == "2.1.0"
+    assert target.read_text().rstrip().endswith("Result: PASSED")
 
 
-def test_unknown_report_format_is_an_error(chdir_root: Path) -> None:
-    result = invoke("lint", "--format", "pdf")
-    assert result.exit_code != 0
-    assert "Unknown reporter" in str(result.exception)
+def test_there_is_only_a_text_report(chdir_root: Path) -> None:
+    for flag in ("--format", "--json"):
+        assert invoke("lint", flag, "json").exit_code == 2
+    assert invoke("done", "--json").exit_code == 2

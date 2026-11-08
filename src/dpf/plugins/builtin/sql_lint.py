@@ -1,15 +1,16 @@
-"""Built-in SQL lint rules. Each one runs per model inside the sql.lint gate."""
+"""The sql.lint gate: parse every model, then run every registered SQL lint rule on it: the
+built-in ones below and any a plugin adds with `add_lint_rule`, all with the same LintContext."""
 
 from __future__ import annotations
 
 from collections.abc import Iterator
+from typing import Any
 
 from sqlglot import exp
 from sqlglot.optimizer.scope import Scope, traverse_scope
 
 from dpf.findings import Finding, Severity
-from dpf.plugins.api import CoreLintContext, RuleDoc
-from dpf.plugins.registry import Registry
+from dpf.plugins import API_VERSION, Gate, GateContext, LintContext, Registry, RuleDoc
 from dpf.sql.analysis import (
     cte_names,
     is_table_function,
@@ -20,11 +21,13 @@ from dpf.sql.analysis import (
 from dpf.sql.grain import _bound_columns, _equality_pairs, _join_alias, _source_keys
 from dpf.sql.types import INTEGER_TYPES, infer_type, is_integer
 
+DPF_API_VERSION = API_VERSION
+
 VOLATILE_NODES = (exp.CurrentTimestamp, exp.CurrentDate, exp.CurrentTime, exp.Rand, exp.Uuid)
 VOLATILE_NAMES = {"now", "random", "rand", "uuid", "localtimestamp", "localtime"}
 
 
-def _finding(ctx: CoreLintContext, rule: str, message: str, node=None, hint=None, severity=None):
+def _finding(ctx: LintContext, rule: str, message: str, node=None, hint=None, severity=None):
     return Finding(
         rule=rule,
         severity=severity or Severity.ERROR,
@@ -35,7 +38,7 @@ def _finding(ctx: CoreLintContext, rule: str, message: str, node=None, hint=None
     )
 
 
-def references(ctx: CoreLintContext) -> Iterator[Finding]:
+def references(ctx: LintContext) -> Iterator[Finding]:
     assert ctx.model.ast is not None
     spec = ctx.product.spec.consumes
     declared_sources = set(spec.sources)
@@ -97,7 +100,7 @@ def references(ctx: CoreLintContext) -> Iterator[Finding]:
                 )
 
 
-def table_functions(ctx: CoreLintContext) -> Iterator[Finding]:
+def table_functions(ctx: LintContext) -> Iterator[Finding]:
     assert ctx.model.ast is not None
     for table in ctx.model.ast.find_all(exp.Table):
         if is_table_function(table):
@@ -110,7 +113,7 @@ def table_functions(ctx: CoreLintContext) -> Iterator[Finding]:
             )
 
 
-def volatile_functions(ctx: CoreLintContext) -> Iterator[Finding]:
+def volatile_functions(ctx: LintContext) -> Iterator[Finding]:
     assert ctx.model.ast is not None
     for node in ctx.model.ast.walk():
         name = node.name.lower() if isinstance(node, exp.Anonymous) else ""
@@ -124,7 +127,7 @@ def volatile_functions(ctx: CoreLintContext) -> Iterator[Finding]:
             )
 
 
-def select_star(ctx: CoreLintContext) -> Iterator[Finding]:
+def select_star(ctx: LintContext) -> Iterator[Finding]:
     ast = ctx.model.ast
     if ctx.model.model.name not in ctx.product.contract.outputs or ast is None:
         return
@@ -138,7 +141,7 @@ def select_star(ctx: CoreLintContext) -> Iterator[Finding]:
         )
 
 
-def order_sensitive(ctx: CoreLintContext) -> Iterator[Finding]:
+def order_sensitive(ctx: LintContext) -> Iterator[Finding]:
     assert ctx.model.ast is not None
     for window in ctx.model.ast.find_all(exp.Window):
         if isinstance(window.this, exp.RowNumber) and not window.args.get("order"):
@@ -160,7 +163,7 @@ def order_sensitive(ctx: CoreLintContext) -> Iterator[Finding]:
             )
 
 
-def unmodeled_needs_cast(ctx: CoreLintContext) -> Iterator[Finding]:
+def unmodeled_needs_cast(ctx: LintContext) -> Iterator[Finding]:
     ast = ctx.model.ast
     if ast is None:
         return
@@ -195,13 +198,13 @@ def unmodeled_needs_cast(ctx: CoreLintContext) -> Iterator[Finding]:
                 )
 
 
-def cte_shadowing(ctx: CoreLintContext) -> Iterator[Finding]:
+def cte_shadowing(ctx: LintContext) -> Iterator[Finding]:
     assert ctx.model.ast is not None
     for name in sorted(cte_names(ctx.model.ast) & set(ctx.product.models)):
         yield _finding(ctx, "SQL014", f"CTE {name!r} shadows a sibling model of the same name")
 
 
-def risky_joins(ctx: CoreLintContext) -> Iterator[Finding]:
+def risky_joins(ctx: LintContext) -> Iterator[Finding]:
     assert ctx.model.ast is not None
     for join in ctx.model.ast.find_all(exp.Join):
         kind = (join.kind or "").upper()
@@ -220,7 +223,7 @@ def risky_joins(ctx: CoreLintContext) -> Iterator[Finding]:
             )
 
 
-def _select_scopes(ctx: CoreLintContext) -> Iterator[tuple[Scope, exp.Select]]:
+def _select_scopes(ctx: LintContext) -> Iterator[tuple[Scope, exp.Select]]:
     if ctx.model.qualified is None:
         return
     for scope in traverse_scope(ctx.model.qualified):
@@ -228,7 +231,7 @@ def _select_scopes(ctx: CoreLintContext) -> Iterator[tuple[Scope, exp.Select]]:
             yield scope, scope.expression
 
 
-def where_cancels_left_join(ctx: CoreLintContext) -> Iterator[Finding]:
+def where_cancels_left_join(ctx: LintContext) -> Iterator[Finding]:
     for _, select in _select_scopes(ctx):
         where = select.args.get("where")
         if where is None:
@@ -254,7 +257,7 @@ def where_cancels_left_join(ctx: CoreLintContext) -> Iterator[Finding]:
             )
 
 
-def not_in_nullable(ctx: CoreLintContext) -> Iterator[Finding]:
+def not_in_nullable(ctx: LintContext) -> Iterator[Finding]:
     if ctx.model.qualified is None:
         return
     for node in ctx.model.qualified.find_all(exp.Not):
@@ -278,7 +281,7 @@ def not_in_nullable(ctx: CoreLintContext) -> Iterator[Finding]:
             )
 
 
-def join_key_types(ctx: CoreLintContext) -> Iterator[Finding]:
+def join_key_types(ctx: LintContext) -> Iterator[Finding]:
     tables = table_types_for(ctx.project, ctx.analysis.models)
     for scope, select in _select_scopes(ctx):
         for join in select.args.get("joins") or []:
@@ -299,7 +302,7 @@ def join_key_types(ctx: CoreLintContext) -> Iterator[Finding]:
                     )
 
 
-def fanout_aggregates(ctx: CoreLintContext) -> Iterator[Finding]:
+def fanout_aggregates(ctx: LintContext) -> Iterator[Finding]:
     """A chasm trap: SUM(a.x) after a join that repeats each row of a."""
     keys = table_keys_for(ctx.project, ctx.analysis.models)
     for scope, select in _select_scopes(ctx):
@@ -351,7 +354,7 @@ def fanout_aggregates(ctx: CoreLintContext) -> Iterator[Finding]:
                     )
 
 
-def null_comparison(ctx: CoreLintContext) -> Iterator[Finding]:
+def null_comparison(ctx: LintContext) -> Iterator[Finding]:
     assert ctx.model.ast is not None
     for node in ctx.model.ast.find_all(exp.EQ, exp.NEQ):
         if isinstance(node.left, exp.Null) or isinstance(node.right, exp.Null):
@@ -364,7 +367,7 @@ def null_comparison(ctx: CoreLintContext) -> Iterator[Finding]:
             )
 
 
-def integer_division(ctx: CoreLintContext) -> Iterator[Finding]:
+def integer_division(ctx: LintContext) -> Iterator[Finding]:
     tables = table_types_for(ctx.project, ctx.analysis.models)
     for scope, select in _select_scopes(ctx):
         for division in select.find_all(exp.Div):
@@ -380,7 +383,7 @@ def integer_division(ctx: CoreLintContext) -> Iterator[Finding]:
                 )
 
 
-def temporal_string_compare(ctx: CoreLintContext) -> Iterator[Finding]:
+def temporal_string_compare(ctx: LintContext) -> Iterator[Finding]:
     tables = table_types_for(ctx.project, ctx.analysis.models)
     for scope, select in _select_scopes(ctx):
         for node in select.find_all(exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE):
@@ -401,7 +404,7 @@ def temporal_string_compare(ctx: CoreLintContext) -> Iterator[Finding]:
                     )
 
 
-def ungrouped_columns(ctx: CoreLintContext) -> Iterator[Finding]:
+def ungrouped_columns(ctx: LintContext) -> Iterator[Finding]:
     for _, select in _select_scopes(ctx):
         group = select.args.get("group")
         if group is None or group.args.get("all"):
@@ -444,24 +447,6 @@ BUILTIN_RULES = {
 }
 
 RULE_DOCS = [
-    RuleDoc(
-        "GATE000",
-        "A gate crashed",
-        "This says nothing about the product, but it can't pass until the gate can run.",
-        "Read the exception in the finding, then fix the gate or its inputs.",
-    ),
-    RuleDoc(
-        "HOOK001",
-        "A plugin hook raised an exception",
-        "Hooks only observe, so the run is unaffected. The problem is reported as a warning.",
-        "Fix or remove the hook in the named plugin.",
-    ),
-    RuleDoc("GATE001", "A gate was held back because something it depends on did not pass"),
-    RuleDoc("LOAD001", "A required product file is missing", fix="See `dpf init`."),
-    RuleDoc("LOAD002", "A YAML file does not match its schema", fix="Fix the named field."),
-    RuleDoc("LOAD003", "A YAML file does not parse"),
-    RuleDoc("LOAD004", "product.yaml's name differs from its directory"),
-    RuleDoc("LOAD005", "Products depend on each other in a cycle"),
     RuleDoc("SQL001", "A model does not parse as Trino SQL"),
     RuleDoc(
         "SQL002",
@@ -509,89 +494,6 @@ RULE_DOCS = [
     ),
     RuleDoc("SQL014", "A CTE shadows a sibling model"),
     RuleDoc("SQL015", "A join has no explicit condition"),
-    RuleDoc("CG001", "Generated output differs between identical compilations"),
-    RuleDoc("CG002", "A generated statement does not parse as Trino SQL"),
-    RuleDoc("CG003", "Generated SQL touches a table outside the product's declared footprint"),
-    RuleDoc("CG004", "A contract guarantee has no generated check"),
-    RuleDoc("CG005", "A contract's physical layout refers to an unknown column"),
-    RuleDoc("CONTRACT001", "A contract output has no model, or the contract declares none"),
-    RuleDoc("CONTRACT002", "Model columns differ from the contract", fix="`dpf sync`."),
-    RuleDoc("CONTRACT003", "A model column's type differs from the contract"),
-    RuleDoc(
-        "CONTRACT004",
-        "A published column's type cannot be proven statically",
-        "With no database to ask, types are only inferred where Trino's answer is certain.",
-        "Wrap the expression in CAST(... AS <type>).",
-    ),
-    RuleDoc("CONTRACT005", "A grain column is missing from the contract or nullable"),
-    RuleDoc(
-        "CONTRACT006",
-        "A non-nullable column comes unprotected from the outer side of a join",
-        fix="Wrap it in COALESCE, or mark it nullable.",
-    ),
-    RuleDoc("CONTRACT007", "A custom check does not bind against the outputs"),
-    RuleDoc(
-        "GRAIN001",
-        "The contract's grain could not be proven from the SQL",
-        "The prover follows GROUP BY, DISTINCT, a row_number() subquery filtered to rn = 1, and "
-        "to-one joins on a "
-        "known key. A join on anything else may fan out rows.",
-        "Aggregate before joining, or add a primary_key to the source catalog.",
-    ),
-    RuleDoc(
-        "LINEAGE001",
-        "A tagged source column reaches an output classified less sensitive than its tag",
-        "Lineage follows renames, CASTs, hashes, CASE, concatenation, aggregates, subqueries, "
-        "CTEs, UNION branches, UNNEST, sibling models, and consumed products. A source tagged "
-        "pii needs classification pii (or restricted) on every output column that is computed "
-        "from it, including one that only uses it in a CASE condition.",
-        "Set the contract classification to the tag, or stop selecting the column.",
-    ),
-    RuleDoc("LINEAGE002", "A column with a forbidden tag reaches an output"),
-    RuleDoc(
-        "LINEAGE003",
-        "A product weakens a pii or restricted classification from its upstream product",
-    ),
-    RuleDoc(
-        "LINEAGE004",
-        "A tagged source column only shapes which rows exist (WHERE, JOIN, GROUP BY, HAVING)",
-        "The column never appears in an output's value, so this is a warning, not an error. "
-        "Row counts and groupings can still reveal it, for example a filter on one person.",
-        "Confirm the output cannot be used to infer the column, or classify the output at "
-        "least as sensitive as the tag.",
-    ),
-    RuleDoc(
-        "MON001",
-        "A contract SLA or source freshness promise has no generated monitor",
-        "Each output's freshness SLA and each consumed source with a freshness_sla must have a "
-        "monitor in monitors.json. The monitors artifact is on by default.",
-        "Add `monitors` to `artifacts` in factory.yaml.",
-    ),
-    RuleDoc("SLA001", "The freshness SLA is shorter than the build schedule"),
-    RuleDoc(
-        "SLA002",
-        "The freshness SLA cannot be met given its inputs",
-        "The promised freshness must cover input staleness plus the wait for the next build.",
-    ),
-    RuleDoc("SLA003", "An input declares no freshness SLA, so the budget is unprovable"),
-    RuleDoc("DOC001", "docs/README.md is missing"),
-    RuleDoc("DOC002", "The README lacks a required section"),
-    RuleDoc("DOC003", "A column or output is undocumented"),
-    RuleDoc("DOC004", "The README mentions a column that doesn't exist"),
-    RuleDoc("DOC005", "Too few use cases are declared for this to be a data product"),
-    RuleDoc(
-        "DOC006",
-        "A scaffold placeholder is still in product.yaml, contract.yaml, the README, or an "
-        "example catalog the product consumes",
-        "`dpf init` fills these files with text marked TODO(dpf), including an example source "
-        "catalog. Leaving any of it means the product is not finished. Only that marker counts: "
-        "ordinary prose that mentions TODO does not. Placeholder use cases do not satisfy DOC005.",
-        "Replace each TODO(dpf) text with real content. For the example catalog, write the real "
-        "catalog (or delete the TODO note once the example is real) and replace its fixture.",
-    ),
-    RuleDoc("DOC010", "A SQL example in the README doesn't work"),
-    RuleDoc("CONSUMER002", "A consumer reads a column this contract no longer offers"),
-    RuleDoc("REVIEW001", "Agent reviews are not implemented: this step reported nothing"),
     RuleDoc(
         "SEM001",
         "A WHERE clause cancels a LEFT JOIN",
@@ -637,12 +539,44 @@ RULE_DOCS = [
         "Trino rejects this when the query reaches the cluster.",
         "Add it to GROUP BY, or aggregate it.",
     ),
-    RuleDoc("EXT001", "An external gate reported a problem"),
-    RuleDoc("EXT002", "An external gate failed to run or produced unreadable output"),
 ]
 
 
-def register_lint_rules(registry: Registry) -> None:
+class LintGate(Gate):
+    id = "sql.lint"
+    summary = "Parse every model, then run all registered SQL lint rules"
+
+    def run(self, ctx: GateContext) -> Iterator[Finding]:
+        yield from ctx.analysis.findings
+        rules = [r.value for r in ctx.project.registry.lint_rules.values()]
+        for model in ctx.analysis.models.values():
+            if model.ast is None:
+                continue
+            lint = LintContext(
+                project=ctx.project,
+                project_analysis=ctx.project_analysis,
+                product=ctx.product,
+                env=ctx.env,
+                model=model,
+            )
+            for rule in rules:
+                yield from rule(lint)
+
+        used = {r.dependency for m in ctx.analysis.models.values() for r in m.refs}
+        spec = ctx.product.spec.consumes
+        for dependency in [*spec.sources, *spec.products]:
+            if dependency not in used:
+                yield ctx.finding(
+                    "SQL007",
+                    f"{dependency} is declared in consumes but never used",
+                    Severity.WARNING,
+                    file=f"{ctx.product.rel_dir}/product.yaml",
+                    hint="Remove it, so that lineage and impact analysis stay accurate.",
+                )
+
+
+def register(registry: Registry, options: dict[str, Any]) -> None:
+    registry.add_gate(LintGate)
     for name, rule in BUILTIN_RULES.items():
         registry.add_lint_rule(name, rule)
     for doc in RULE_DOCS:

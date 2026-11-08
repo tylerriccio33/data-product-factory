@@ -1,4 +1,4 @@
-"""The result vocabulary shared by every gate, reporter, and agent-facing output."""
+"""The result vocabulary shared by every gate, report, and agent-facing output."""
 
 from __future__ import annotations
 
@@ -6,8 +6,6 @@ from enum import StrEnum
 from typing import Any
 
 from pydantic import BaseModel, Field
-
-from dpf.hashing import digest
 
 
 class Severity(StrEnum):
@@ -33,6 +31,8 @@ class GateKind(StrEnum):
     AGENTIC = "agentic"
     # Outside tooling that may or may not be reproducible, so its result may not be reproducible.
     EXTERNAL = "external"
+    # Runs the bundle on a local engine against fixture data. Not part of `dpf lint`.
+    RUNTIME = "runtime"
 
 
 class Finding(BaseModel):
@@ -43,11 +43,6 @@ class Finding(BaseModel):
     line: int | None = None
     column: int | None = None
     hint: str | None = None
-
-    @property
-    def identity(self) -> str:
-        """Stable across line-number churn, so it survives unrelated edits."""
-        return digest([self.rule, self.file, self.message])[:12]
 
 
 class GateOutcome(BaseModel):
@@ -60,14 +55,13 @@ class GateOutcome(BaseModel):
 
 class GateResult(BaseModel):
     gate_id: str
-    uses: str
+    plugin: str  # the plugin that registered the gate, e.g. builtin:sql_lint
     kind: GateKind
     product: str
     status: Status
     findings: list[Finding] = Field(default_factory=list)
     metrics: dict[str, Any] = Field(default_factory=dict)
     duration_ms: int = 0
-    stage: str = ""
 
     @property
     def blocking(self) -> bool:

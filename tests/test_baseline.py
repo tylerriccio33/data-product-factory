@@ -22,7 +22,7 @@ def test_demo_has_no_errors_and_no_lineage_findings(root: Path) -> None:
 
 
 def test_review_stubs_are_skipped_and_never_block_the_pristine_demo(root: Path) -> None:
-    run = fast(root, skip_uses=frozenset())
+    run = fast(root, skip_kinds=frozenset())
     reviews = [r for r in run.results if r.gate_id.startswith("review.")]
     assert {r.gate_id for r in reviews} == {
         "review.semantic",
@@ -34,19 +34,11 @@ def test_review_stubs_are_skipped_and_never_block_the_pristine_demo(root: Path) 
     assert all("stub" in r.findings[0].message for r in reviews)
 
 
-def test_fair_lending_review_only_applies_to_model_input_products(root: Path) -> None:
-    run = fast(root, skip_uses=frozenset())
-    ci_gates = {r.gate_id for r in run.for_product("customer_intel")}
-    as_gates = {r.gate_id for r in run.for_product("attrition_signals")}
-    assert "review.fair_lending" not in ci_gates
-    assert "review.fair_lending" in as_gates
-
-
 def test_a_review_with_an_unknown_rubric_errors(root: Path) -> None:
-    sub(root, "factory.yaml", "rubric: semantic}", "rubric: nonesuch}")
-    run = fast(root, skip_uses=frozenset())
+    sub(root, "factory.yaml", "rubrics: [semantic,", "rubrics: [nonesuch,")
+    run = fast(root, skip_kinds=frozenset())
     assert run.exit_code == 1
-    assert result(run, "customer_intel", "review.semantic").status is Status.ERRORED
+    assert result(run, "customer_intel", "review.nonesuch").status is Status.ERRORED
 
 
 def test_finding_identity_survives_line_changes(root: Path) -> None:

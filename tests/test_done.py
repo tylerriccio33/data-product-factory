@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 import subprocess
 import sys
@@ -13,9 +12,10 @@ import yaml
 from support import AS, CI, add_model, column, sub, write, yaml_edit
 from typer.testing import CliRunner
 
-from dpf import __version__
+from dpf import __version__, inspection
 from dpf.cli import app, main
 from dpf.models import format_duration
+from dpf.project import load_project
 
 runner = CliRunner()
 
@@ -25,8 +25,12 @@ def invoke(*args: str):
 
 
 def checklist(*args: str) -> dict:
-    result = invoke("done", "--json", *args)
-    return json.loads(result.output)
+    """What `dpf done` decided, as data: the checklist behind the text."""
+    from dpf.checklist import build_checklist
+    from dpf.project import load_project
+
+    project = load_project()
+    return build_checklist(project, list(args) or project.topo_order, None).to_dict()
 
 
 def statuses(product: str | None = None) -> dict[str, str]:
@@ -128,6 +132,8 @@ def _act(root: Path, text: str) -> None:
             "SUM(o.amount)",
             "CAST(SUM(o.amount) AS DECIMAL(18, 2))",
         )
+    elif text.startswith("dpf test --update-snapshots"):
+        assert invoke("test", "--update-snapshots").exit_code == 0
     elif text.startswith("dpf sync"):
         assert invoke("sync", "demo_product").exit_code == 0
     elif text.startswith("dpf lint demo_product --fix"):
@@ -206,6 +212,9 @@ OPENERS = {
         r, f"{CI}/product.yaml", "owner: customer-data@examplebank.test", "owner: bob@gmail.com"
     ),
     "tests_pass": lambda r: (r / "fixtures" / "core" / "customers.csv").unlink(),
+    "snapshots_match": lambda r: sub(
+        r, "fixtures/core/customers.csv", "Ada Okafor", "Ada Okafor-X"
+    ),
     "bundle_current": lambda r: sub(
         r, f"{CI}/models/case_rollup.sql", "-- ", "-- changed after the bundle was written: ", 1
     ),
@@ -290,7 +299,7 @@ def test_given_a_blocked_item_when_listing_json_then_it_names_its_blocker(synced
 CRASHY = """\
 from dpf.plugins import Gate, RuleDoc
 
-DPF_API_VERSION = 1
+DPF_API_VERSION = 2
 
 
 class Crash(Gate):
@@ -311,7 +320,6 @@ def _add_crashy(root: Path) -> None:
 
     def change(document: dict) -> None:
         document["plugins"].append({"path": "plugins/crashy.py"})
-        document["pipeline"]["stages"][1]["gates"].append({"uses": "crashy.boom"})
 
     yaml_edit(root, "factory.yaml", change)
 
@@ -333,7 +341,6 @@ def test_given_plugin_and_command_gates_when_running_done_then_they_show_as_cust
     document = checklist("customer_intel")
     items = {i["id"]: i for i in document["products"][0]["items"]}
     assert items["custom_rules"]["status"] == "done"
-    assert "Custom rules" in invoke("done", "customer_intel", "--json").output or True
     text = invoke("done", "customer_intel").output
     assert "customer_intel: done" in text
 
@@ -399,8 +406,8 @@ def test_given_an_impossible_sla_when_running_done_then_the_message_has_no_raw_t
     synced: Path,
 ) -> None:
     yaml_edit(synced, f"{CI}/contract.yaml", lambda d: d["sla"].update(freshness="7h"))
-    output = invoke("done", "customer_intel", "--json").output
-    messages = [f["message"] for f in _findings(json.loads(output)) if f["rule"].startswith("SLA")]
+    document = checklist("customer_intel")
+    messages = [f["message"] for f in _findings(document) if f["rule"].startswith("SLA")]
     assert messages
     assert not any(re.search(r"\d+:\d\d:\d\d", m) or "day," in m for m in messages)
 
@@ -433,6 +440,7 @@ def test_given_open_items_when_comparing_json_and_text_then_they_agree(synced: P
         "sla_monitors",
         "custom_rules",
         "tests_pass",
+        "snapshots_match",
         "bundle_current",
         "agent_review",
     ]
@@ -472,13 +480,9 @@ def test_given_a_plugin_rule_when_explaining_then_its_rule_doc_prints(chdir_root
     assert result.exit_code == 0
     assert "BANK002" in result.output
     _add_crashy(chdir_root)
-    result = invoke("done", "--explain", "CRASH001", "--json")
-    assert json.loads(result.output) == {
-        "id": "CRASH001",
-        "summary": "A crash rule",
-        "explanation": "Why it exists.",
-        "fix": "Do this.",
-    }
+    output = invoke("done", "--explain", "CRASH001").output
+    for text in ("CRASH001", "A crash rule", "Why it exists.", "Do this."):
+        assert text in output
 
 
 def test_given_a_sqlfluff_code_when_explaining_then_the_family_doc_prints(
@@ -502,8 +506,8 @@ def test_given_a_product_when_asking_for_lineage_then_it_prints_and_filters(
 ) -> None:
     result = invoke("done", "customer_intel", "--lineage", "customer_profile.email")
     assert result.output.strip() == "customer_profile.email <- source.core.customers.email"
-    document = json.loads(
-        invoke("done", "customer_intel", "--lineage", "customer_profile.email", "--json").output
+    document = inspection.lineage_document(
+        load_project(), "customer_intel", "customer_profile.email"
     )
     assert document == {"customer_profile": {"email": ["source.core.customers.email"]}}
 
@@ -513,9 +517,7 @@ def test_given_a_product_when_asking_for_pii_then_it_prints_the_report(chdir_roo
     assert result.exit_code == 0
     assert "customer_profile.email" in result.output
     assert "source.core.customers.email" in result.output
-    narrowed = json.loads(
-        invoke("done", "customer_intel", "--pii", "customer_profile.email", "--json").output
-    )
+    narrowed = inspection.pii_document(load_project(), "customer_intel", "customer_profile.email")
     assert {c["column"] for c in narrowed["columns"]} == {"email"}
 
 
@@ -640,7 +642,7 @@ def test_given_a_removed_column_when_diffing_then_a_major_bump_is_suggested_and_
     assert result.exit_code == 0
     assert "[major]" in result.output
     assert "Suggested bump: major" in result.output
-    document = json.loads(invoke("done", "customer_intel", "--diff", "--json").output)
+    document = inspection.diff_document(load_project(), "customer_intel", None)
     assert document["required"] == "major"
     assert document["covered"] is False
 

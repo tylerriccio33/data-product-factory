@@ -1,7 +1,7 @@
 """`dpf done`: what is finished and what is left, derived from real gate and run results.
 
-Nothing here re-implements a check. Gates run through the normal pipeline; the contract and
-bundle comparisons are the ones `dpf sync --check` makes; the test item is `dpf test`'s run.
+Nothing here re-implements a check. Every gate (the DuckDB run included) runs through the normal
+pipeline; the contract and bundle comparisons are the ones `dpf sync --check` makes.
 This module only groups those results into a few plain-language items, decides which item blocks
 which, and picks the one next action.
 """
@@ -19,18 +19,14 @@ from typing import Any
 from dpf.codegen import bundle_dir, bundle_problems
 from dpf.contract_sync import sync_contract
 from dpf.errors import FactoryError
-from dpf.findings import Finding, GateResult, Severity, Status
-from dpf.models import GateConfig
-from dpf.pipeline import PipelineRun, apply_policy, run_pipeline
+from dpf.findings import Finding, GateKind, GateResult, Severity, Status
+from dpf.pipeline import PipelineRun, run_pipeline
 from dpf.project import Product, Project
-from dpf.runtime import RuntimeUnavailableError
 from dpf.scaffold import PLACEHOLDER_MARKER
 from dpf.sql.analysis import ProjectAnalysis
 
 DONE, OPEN, BLOCKED, STUB, NA = "done", "open", "blocked", "stub", "na"
 
-# `done` runs every gate, except the DuckDB gate: the test item is `dpf test`'s own run.
-DONE_SKIPS = frozenset({"runtime.duckdb"})
 MAX_SHOWN = 3
 EVERYTHING_RUN = (
     "Done means the static checks and the DuckDB fixture run passed. Nothing has run on Trino."
@@ -45,6 +41,7 @@ TITLES = {
     "sla_monitors": "SLA and monitors",
     "custom_rules": "Custom rules",
     "tests_pass": "Tests pass",
+    "snapshots_match": "Snapshots match",
     "bundle_current": "Bundle up to date",
     "agent_review": "Agent review",
 }
@@ -59,8 +56,9 @@ _GROUP = {
     "lineage.policy": "pii_classified",
     "sla.budget": "sla_monitors",
     "codegen.verify": "bundle_current",
-    "review.agent": "agent_review",
 }
+# Gates of these kinds, from any plugin, are one item each.
+_KINDS = {GateKind.RUNTIME: "tests_pass", GateKind.AGENTIC: "agent_review"}
 # A failure here means the SQL or contract can't be trusted, so later items can't run on it.
 _HARD = {"sql.lint", "contract.schema"}
 
@@ -275,7 +273,7 @@ def _sql_item(product: Product) -> Item:
 def _fluff_fixable(project: Project, product: Product, findings: list[Finding]) -> bool:
     """True when `dpf lint --fix` would change a file that has a style finding."""
     try:
-        from dpf.gates.fluff import FluffConfig, build_config, fix_sql
+        from dpf.plugins.builtin.fluff import FluffConfig, build_config, fix_sql
 
         config = build_config(project.root, FluffConfig())
         paths = {f.file for f in findings if f.rule.startswith("FLUFF.")}
@@ -344,54 +342,59 @@ def _contract_item(
     return Item("contract_in_sync", DONE, detail)
 
 
-def _tests_item(project: Project, analysis: ProjectAnalysis, product: Product, env: str) -> Item:
-    from dpf.runtime.runner import run_on_duckdb
+def _is_snap(finding: Finding) -> bool:
+    return finding.rule.startswith("SNAP")
 
-    name = product.name
-    more = f"dpf test {name}"
-    try:
-        report = run_on_duckdb(project, analysis, name, env)
-    except RuntimeUnavailableError as exc:
-        finding = Finding(
-            rule="RUNTIME001",
-            severity=Severity.ERROR,
-            message=str(exc),
-            hint="uv sync --extra runtime",
-        )
-        return Item(
-            "tests_pass",
-            OPEN,
-            "duckdb is not installed",
-            findings=[finding],
-            next="uv sync --extra runtime",
-        )
-    except Exception as exc:
-        crash = _crash("The test run", exc)
-        return Item("tests_pass", OPEN, "the run crashed", findings=[crash], next=more, more=more)
-    contract = f"{product.rel_dir}/contract.yaml"
-    raw = [
-        Finding(
-            rule=i.rule,
-            severity=i.severity,
-            message=i.message,
-            file=contract if i.phase in {"checks", "build", "publish"} else None,
-        )
-        for i in [*report.issues, *(i for p in report.products for i in p.issues)]
-        if i.product == name or i in report.issues
-    ]
-    applied = apply_policy(raw, GateConfig(uses="runtime.duckdb"))
-    findings = sorted((_explain(project, f) for f in applied), key=_rank)
+
+def _tests_item(project: Project, product: Product, results: list[GateResult]) -> Item:
+    """The DuckDB fixture run: the runtime gate's result, minus snapshot findings."""
+    more = f"dpf test {product.name}"
+    if not results:
+        return Item("tests_pass", NA, "no runtime gate")
+    findings = sorted(
+        (
+            _explain(project, f)
+            for r in results
+            if r.status is not Status.BLOCKED
+            for f in r.findings
+            if not _is_snap(f)
+        ),
+        key=_rank,
+    )
     item = Item("tests_pass", DONE, findings=findings, more=more)
-    if report.exit_code == 0:
-        checks = sum(len(p.checks) for p in report.products)
+    clean = all(
+        r.status in (Status.PASSED, Status.FAILED) and r.metrics.get("published") for r in results
+    )
+    if clean and not item.blocking:
+        checks = sum(r.metrics.get("checks_run", 0) for r in results)
         item.detail = f"{checks} checks passed on fixtures" + (
             f"; {item.counts()}" if item.counts() else ""
         )
         return item
     item.status = OPEN
-    item.detail = item.counts() or "the run did not publish"
     first = item.blocking[0] if item.blocking else None
-    item.next = _tests_next(project, first, name) if first else more
+    if any(r.status is Status.ERRORED for r in results):
+        item.detail, item.next = "the run crashed", more
+    elif first is not None and first.rule == "RUNTIME001":
+        item.detail, item.next = "duckdb is not installed", "uv sync --extra runtime"
+    else:
+        item.detail = item.counts() or "the run did not publish"
+        item.next = _tests_next(project, first, product.name) if first else more
+    return item
+
+
+def _snapshots_item(project: Project, product: Product, results: list[GateResult]) -> Item:
+    """The same run's snapshot comparison (SNAP rules)."""
+    findings = sorted(
+        (_explain(project, f) for r in results for f in r.findings if _is_snap(f)), key=_rank
+    )
+    item = Item("snapshots_match", DONE, findings=findings, more=f"dpf test {product.name}")
+    if not findings:
+        outputs = len(product.contract.outputs)
+        item.detail = f"{outputs} output{'s' if outputs != 1 else ''} match their snapshots"
+        return item
+    item.status, item.detail = OPEN, item.counts()
+    item.next = f"dpf test --update-snapshots, then review {product.rel_dir}/snapshots/*.csv"
     return item
 
 
@@ -402,7 +405,7 @@ def _tests_next(project: Project, finding: Finding, name: str) -> str:
         source = re.search(r"source (\S+):", finding.message)
         table = project.source_table(source[1]) if source else None
         header = f" with the header {','.join(c.name for c in table.columns)}" if table else ""
-        return f"add {match[1]}{header}, and a few rows of test data"
+        return f"add {match[1]}{header}, with a small sample of dev as rows"
     return f"dpf test {name}  ({finding.rule}: {finding.message})"
 
 
@@ -410,19 +413,19 @@ def _checklist_for(
     project: Project,
     run: PipelineRun,
     name: str,
-    env: str,
     bundles: dict[str, list[str] | Exception],
 ) -> ProductChecklist:
     product = project.products[name]
     grouped: dict[str, list[GateResult]] = {}
     for result in run.for_product(name):
-        grouped.setdefault(_GROUP.get(result.uses, "custom_rules"), []).append(result)
+        item_id = _KINDS.get(result.kind) or _GROUP.get(result.gate_id, "custom_rules")
+        grouped.setdefault(item_id, []).append(result)
     lint_more = f"dpf lint {name}"
     items: dict[str, Item] = {"sql_written": _sql_item(product)}
     lint_results = grouped.get("lint_clean", [])
     broken = {Status.FAILED, Status.ERRORED, Status.BLOCKED}
-    sql_broken = any(r.uses == "sql.lint" and r.status in broken for r in lint_results)
-    hard = sql_broken or any(r.uses in _HARD and r.status in broken for r in lint_results)
+    sql_broken = any(r.gate_id == "sql.lint" and r.status in broken for r in lint_results)
+    hard = sql_broken or any(r.gate_id in _HARD and r.status in broken for r in lint_results)
     for item_id in (
         "lint_clean",
         "docs_complete",
@@ -442,6 +445,7 @@ def _checklist_for(
             "lint_clean",
             "pii_classified",
             "tests_pass",
+            "snapshots_match",
             "bundle_current",
         ):
             items[item_id] = Item(item_id, BLOCKED, blocked_by="sql_written")
@@ -454,7 +458,17 @@ def _checklist_for(
         if stuck is not None:
             items["tests_pass"] = Item("tests_pass", BLOCKED, blocked_by=_root(stuck))
         else:
-            items["tests_pass"] = _tests_item(project, analysis, product, env)
+            items["tests_pass"] = _tests_item(project, product, grouped.get("tests_pass", []))
+        tests = items["tests_pass"]
+        if tests.status == DONE:
+            runtime = grouped.get("tests_pass", [])
+            items["snapshots_match"] = _snapshots_item(project, product, runtime)
+        elif tests.status != NA:
+            items["snapshots_match"] = Item(
+                "snapshots_match",
+                BLOCKED,
+                blocked_by=_root(tests) if tests.status == BLOCKED else "tests_pass",
+            )
         items["bundle_current"] = _bundle_item(
             product, bundles[name], items["bundle_current"], stuck
         )
@@ -562,8 +576,8 @@ def build_checklist(project: Project, names: list[str], env: str | None) -> Chec
         return Checklist([], list(project.load_findings))
     bundles = _bundle_states(project, names, env_name)
     with _target_untouched(project, names, env_name):
-        run = run_pipeline(project, names, env_name, None, DONE_SKIPS)
-    return Checklist([_checklist_for(project, run, n, env_name, bundles) for n in names])
+        run = run_pipeline(project, names, env_name)
+    return Checklist([_checklist_for(project, run, n, bundles) for n in names])
 
 
 # --- Text -------------------------------------------------------------------------------------

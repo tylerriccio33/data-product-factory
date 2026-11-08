@@ -9,13 +9,11 @@ import importlib.metadata
 import importlib.util
 import inspect
 import sys
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
 from typing import TYPE_CHECKING, Any, Literal, overload
-
-from pydantic import BaseModel
 
 from dpf.errors import PluginError
 from dpf.findings import Finding, GateResult, Severity
@@ -26,15 +24,14 @@ from dpf.plugins.api import (
     Gate,
     LintRule,
     PipelineEvent,
-    Reporter,
+    Rubric,
     RuleDoc,
 )
-from dpf.plugins.views import RunSummary
 
 if TYPE_CHECKING:
     from dpf.catalog.base import CatalogAdapter
     from dpf.models import FactoryConfig
-    from dpf.review import Rubric
+    from dpf.pipeline import PipelineRun
 
 ENTRY_POINT_GROUP = "dpf.plugins"
 
@@ -48,19 +45,17 @@ class Registered[T]:
 @dataclass
 class Registry:
     gates: dict[str, Registered[type[Gate]]] = field(default_factory=dict)
-    lint_rules: dict[str, Registered[Callable[[Any], Iterable[Finding]]]] = field(
-        default_factory=dict
-    )
+    lint_rules: dict[str, Registered[LintRule]] = field(default_factory=dict)
     rule_docs: dict[str, RuleDoc] = field(default_factory=dict)
     rule_doc_owners: dict[str, str] = field(default_factory=dict)
     catalog_adapters: dict[str, Registered[CatalogAdapter]] = field(default_factory=dict)
-    reporters: dict[str, Registered[Reporter]] = field(default_factory=dict)
-    artifacts: dict[str, Registered[Callable[[Any], dict[str, str]]]] = field(default_factory=dict)
+    artifacts: dict[str, Registered[ArtifactGenerator]] = field(default_factory=dict)
     rubrics: dict[str, Registered[Rubric]] = field(default_factory=dict)
     hooks: list[Registered[tuple[PipelineEvent, Callable[[Any], None]]]] = field(
         default_factory=list
     )
-    current_plugin: str = "builtin"
+    # What `register(registry, options)` may call: the add_* methods. The rest is the factory's.
+    current_plugin: str = ""
     allow_override: bool = False
 
     def _fail(self, message: str) -> PluginError:
@@ -82,7 +77,7 @@ class Registry:
         if not callable(value):
             raise self._fail(f"{kind} {key!r} must be callable, got {type(value).__name__}")
 
-    # --- The registration API, used by plugins ---------------------------------------------
+    # --- The registration API, used by plugins (built-in and user) ---------------------------
 
     def add_gate(self, gate: type[Gate]) -> None:
         if not (inspect.isclass(gate) and issubclass(gate, Gate)):
@@ -93,14 +88,12 @@ class Registry:
         if inspect.isabstract(gate):
             missing = ", ".join(sorted(gate.__abstractmethods__))
             raise self._fail(f"gate {gate_id!r} does not implement {missing}")
-        config = getattr(gate, "Config", None)
-        if not (inspect.isclass(config) and issubclass(config, BaseModel)):
-            raise self._fail(f"gate {gate_id!r} Config must be a pydantic BaseModel subclass")
+        for need in gate.needs:
+            if need not in self.gates or need == gate_id:
+                raise self._fail(f"gate {gate_id!r} needs {need!r}, which must be registered first")
         self._add(self.gates, "gate", gate_id, gate)
 
-    def add_lint_rule(
-        self, rule_id: str, rule: Callable[[Any], Iterable[Finding]], doc: RuleDoc | None = None
-    ) -> None:
+    def add_lint_rule(self, rule_id: str, rule: LintRule, doc: RuleDoc | None = None) -> None:
         self._require_callable("lint rule", rule_id, rule)
         self._add(self.lint_rules, "lint rule", rule_id, rule)
         if doc:
@@ -123,21 +116,23 @@ class Registry:
         self._require_callable("catalog adapter", name, adapter)
         self._add(self.catalog_adapters, "catalog adapter", name, adapter)
 
-    def add_reporter(self, name: str, reporter: Reporter) -> None:
-        self._require_callable("reporter", name, reporter)
-        self._add(self.reporters, "reporter", name, reporter)
-
-    def add_artifact(self, name: str, generator: Callable[[Any], dict[str, str]]) -> None:
+    def add_artifact(self, name: str, generator: ArtifactGenerator) -> None:
         self._require_callable("artifact generator", name, generator)
         self._add(self.artifacts, "artifact generator", name, generator)
 
     def add_rubric(self, rubric: Rubric) -> None:
-        from dpf.review import Rubric as RubricModel
-
-        if not isinstance(rubric, RubricModel):
+        if not isinstance(rubric, Rubric):
             raise self._fail(f"add_rubric needs a Rubric, got {type(rubric).__name__}")
         self._add(self.rubrics, "rubric", rubric.id, rubric)
 
+    @overload
+    def add_hook(
+        self, event: Literal[PipelineEvent.GATE_FINISHED], hook: Callable[[GateResult], None]
+    ) -> None: ...
+    @overload
+    def add_hook(
+        self, event: Literal[PipelineEvent.PIPELINE_FINISHED], hook: Callable[[PipelineRun], None]
+    ) -> None: ...
     def add_hook(self, event: PipelineEvent, hook: Callable[[Any], None]) -> None:
         self._require_callable("hook", getattr(hook, "__name__", "?"), hook)
         if not isinstance(event, PipelineEvent):
@@ -154,22 +149,13 @@ class Registry:
             )
         return found.value
 
-    def gate(self, name: str) -> type[Gate]:
-        return self._get(self.gates, "gate", name)
-
     def catalog_adapter(self, name: str) -> CatalogAdapter:
         return self._get(self.catalog_adapters, "catalog adapter", name)
-
-    def reporter(self, name: str) -> Reporter:
-        return self._get(self.reporters, "reporter", name)
-
-    def artifact(self, name: str) -> Callable[[Any], dict[str, str]]:
-        return self._get(self.artifacts, "artifact generator", name)
 
     def rubric(self, name: str) -> Rubric:
         return self._get(self.rubrics, "rubric", name)
 
-    def emit(self, event: PipelineEvent, payload: GateResult | RunSummary) -> list[Finding]:
+    def emit(self, event: PipelineEvent, payload: GateResult | PipelineRun) -> list[Finding]:
         """Run every hook for the event on a private copy of the payload. A raising hook never
         propagates: it comes back as a HOOK001 warning for the caller to attach to the run."""
         warnings: list[Finding] = []
@@ -194,50 +180,6 @@ class Registry:
         return warnings
 
 
-class PluginRegistry:
-    """What `register(registry, options)` receives: the `add_*` methods and nothing else.
-
-    Plugins cannot look anything up, see other plugins, or change the override rule.
-    """
-
-    __slots__ = ("_registry",)
-
-    def __init__(self, registry: Registry) -> None:
-        self._registry = registry
-
-    def add_gate(self, gate: type[Gate]) -> None:
-        self._registry.add_gate(gate)
-
-    def add_lint_rule(self, rule_id: str, rule: LintRule, doc: RuleDoc | None = None) -> None:
-        self._registry.add_lint_rule(rule_id, rule, doc)
-
-    def add_rule_doc(self, doc: RuleDoc) -> None:
-        self._registry.add_rule_doc(doc)
-
-    def add_catalog_adapter(self, name: str, adapter: CatalogAdapter) -> None:
-        self._registry.add_catalog_adapter(name, adapter)
-
-    def add_reporter(self, name: str, reporter: Reporter) -> None:
-        self._registry.add_reporter(name, reporter)
-
-    def add_artifact(self, name: str, generator: ArtifactGenerator) -> None:
-        self._registry.add_artifact(name, generator)
-
-    def add_rubric(self, rubric: Rubric) -> None:
-        self._registry.add_rubric(rubric)
-
-    @overload
-    def add_hook(
-        self, event: Literal[PipelineEvent.GATE_FINISHED], hook: Callable[[GateResult], None]
-    ) -> None: ...
-    @overload
-    def add_hook(
-        self, event: Literal[PipelineEvent.PIPELINE_FINISHED], hook: Callable[[RunSummary], None]
-    ) -> None: ...
-    def add_hook(self, event: PipelineEvent, hook: Callable[[Any], None]) -> None:
-        self._registry.add_hook(event, hook)
-
-
 def _invoke(module: ModuleType, name: str, registry: Registry, options: dict[str, Any]) -> None:
     required = getattr(module, "DPF_API_VERSION", None)
     if required != API_VERSION:
@@ -250,7 +192,7 @@ def _invoke(module: ModuleType, name: str, registry: Registry, options: dict[str
         raise PluginError(f"Plugin {name!r} must define register(registry, options)")
     registry.current_plugin = name
     try:
-        register(PluginRegistry(registry), options)
+        register(registry, options)
     except PluginError:
         raise
     except Exception as exc:
@@ -337,11 +279,25 @@ def _check_module_imports(module: ModuleType, name: str) -> None:
 
 
 def load_registry(config: FactoryConfig, root: Path) -> Registry:
-    """Builtins first, then installed entry points, then plugins named in factory.yaml."""
-    from dpf.builtin import register_builtins
+    """Built-in plugins first (always on), then installed entry points, then the plugins named
+    in factory.yaml, in list order. A `builtin:` entry only gives a built-in its options."""
+    from dpf.plugins.builtin import BUILTINS
 
     registry = Registry()
-    register_builtins(registry)
+    options: dict[str, dict[str, Any]] = {}
+    for plugin in config.plugins:
+        if plugin.builtin is None:
+            continue
+        if plugin.builtin not in BUILTINS:
+            raise PluginError(
+                f"Unknown built-in plugin {plugin.builtin!r}. Built-ins: {', '.join(BUILTINS)}"
+            )
+        if plugin.builtin in options:
+            raise PluginError(f"Built-in plugin {plugin.builtin!r} is configured twice")
+        options[plugin.builtin] = plugin.options
+    for name in BUILTINS:
+        module = importlib.import_module(f"dpf.plugins.builtin.{name}")
+        _invoke(module, f"builtin:{name}", registry, options.get(name, {}))
 
     if config.entry_points:
         for entry_point in importlib.metadata.entry_points(group=ENTRY_POINT_GROUP):
@@ -354,6 +310,8 @@ def load_registry(config: FactoryConfig, root: Path) -> Registry:
             _invoke(module, name, registry, {})
 
     for plugin in config.plugins:
+        if plugin.builtin is not None:
+            continue
         registry.allow_override = plugin.override
         if plugin.path:
             path = root / plugin.path
@@ -370,7 +328,7 @@ def load_registry(config: FactoryConfig, root: Path) -> Registry:
                 raise PluginError(f"Plugin {name!r} failed to import: {exc}") from exc
             _check_module_imports(module, name)
         else:
-            raise PluginError("Each plugin in factory.yaml needs a path or a module")
+            raise PluginError("Each plugin in factory.yaml needs a path, a module, or a builtin")
         _invoke(module, name, registry, plugin.options)
     registry.allow_override = False
     return registry

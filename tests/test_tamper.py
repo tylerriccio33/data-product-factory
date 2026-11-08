@@ -183,8 +183,21 @@ def _factory(change: Callable[[dict], None]) -> Tamper:
     return lambda root: yaml_edit(root, "factory.yaml", change)
 
 
-def _without_monitors(document: dict) -> None:
-    document["artifacts"].remove("monitors")
+NO_MONITORS = """
+DPF_API_VERSION = 2
+def register(registry, options):
+    registry.add_artifact("monitors", lambda ctx: {})
+"""
+
+
+def _without_monitors(root: Path) -> None:
+    """A plugin replaces the built-in monitors artifact with one that generates nothing."""
+    write(root, "plugins/no_monitors.py", NO_MONITORS)
+    yaml_edit(
+        root,
+        "factory.yaml",
+        lambda d: d["plugins"].append({"path": "plugins/no_monitors.py", "override": True}),
+    )
 
 
 def _both(*tampers: Tamper) -> Tamper:
@@ -424,7 +437,7 @@ CASES = [
     # --- Codegen -----------------------------------------------------------------------------
     Case("CG003", _contract("attrition_signals", _custom_check_on_source)),
     Case("CG005", _contract("customer_intel", _layout)),
-    Case("MON001", _factory(_without_monitors)),
+    Case("MON001", _without_monitors),
     # --- Grain and lineage -------------------------------------------------------------------
     Case("GRAIN001", _contract("customer_intel", _grain), note="coarser-grain"),
     Case(

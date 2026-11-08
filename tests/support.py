@@ -70,7 +70,7 @@ def load(root: Path) -> Project:
 
 
 def fast(root: Path, **kwargs: Any) -> PipelineRun:
-    kwargs.setdefault("skip_uses", LINT_SKIPS)
+    kwargs.setdefault("skip_kinds", LINT_SKIPS)
     return run_pipeline(load(root), **kwargs)
 
 

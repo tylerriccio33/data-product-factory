@@ -14,11 +14,13 @@ clock (`current_timestamp`), not `dpf_as_of()`: a monitor judges the world as it
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from dpf.codegen import CompiledProduct, quote
-from dpf.plugins.api import CoreArtifactContext
 from dpf.project import Product, Project
+
+if TYPE_CHECKING:
+    from dpf.plugins import ArtifactContext
 
 MONITORS_JSON = "monitors.json"
 MONITORS_SQL = "monitors.sql"
@@ -174,5 +176,5 @@ def render_monitors(project: Project, compiled: CompiledProduct) -> dict[str, st
     }
 
 
-def monitors_artifact(ctx: CoreArtifactContext) -> dict[str, str]:
+def monitors_artifact(ctx: ArtifactContext) -> dict[str, str]:
     return render_monitors(ctx.project, ctx.compiled)

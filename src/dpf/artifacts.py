@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from dpf.plugins.api import CoreArtifactContext
 from dpf.project import Product, Project
 from dpf.sql.analysis import ProductAnalysis
+
+if TYPE_CHECKING:
+    from dpf.plugins import ArtifactContext
 
 
 def catalog_entry(
@@ -62,18 +64,18 @@ def catalog_entry(
     }
 
 
-def pii_lineage_artifact(ctx: CoreArtifactContext) -> dict[str, str]:
+def pii_lineage_artifact(ctx: ArtifactContext) -> dict[str, str]:
     """Where each sensitive source column went, and how each output column was classified."""
     from dpf.pii import pii_report
 
-    report = pii_report(ctx.project, ctx.project_analysis, ctx.compiled.product)
+    report = pii_report(ctx.project, ctx.project_analysis, ctx.product)
     return {"pii_lineage.json": json.dumps(report, indent=2, sort_keys=True) + "\n"}
 
 
-def catalog_artifact(ctx: CoreArtifactContext) -> dict[str, str]:
+def catalog_artifact(ctx: ArtifactContext) -> dict[str, str]:
     from dpf.pii import pii_report
 
-    product = ctx.compiled.product
+    product = ctx.product
     report = pii_report(ctx.project, ctx.project_analysis, product)
     sensitive = {
         (c["output"], c["column"]): sorted(
@@ -86,8 +88,8 @@ def catalog_artifact(ctx: CoreArtifactContext) -> dict[str, str]:
     return {"catalog.json": json.dumps(entry, indent=2, sort_keys=True) + "\n"}
 
 
-def docs_artifact(ctx: CoreArtifactContext) -> dict[str, str]:
-    product = ctx.compiled.product
+def docs_artifact(ctx: ArtifactContext) -> dict[str, str]:
+    product = ctx.product
     entry = catalog_entry(ctx.project, ctx.project_analysis.of(product.name), product)
     lines = [
         f"# {product.name} v{product.spec.version}",

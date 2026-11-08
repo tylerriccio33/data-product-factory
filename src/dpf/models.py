@@ -6,7 +6,14 @@ import re
 from datetime import timedelta
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from dpf.findings import Severity
 
@@ -201,41 +208,12 @@ class EnvironmentConfig(Strict):
     as_of: str = "now"
 
 
-class GateConfig(Strict):
-    uses: str
-    id: str | None = None
-    with_: dict[str, Any] = Field(default_factory=dict, alias="with")
-    severity: dict[str, Severity] = Field(default_factory=dict)
-    needs: list[str] = Field(default_factory=list)
-    # Only run on products matching all of these filters.
-    products: list[str] | None = None
-    tags: list[str] | None = None
-    allow_failure: bool = False
-
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
-
-    @property
-    def gate_id(self) -> str:
-        return self.id or self.uses
-
-
-class StageConfig(Strict):
-    name: str
-    gates: list[GateConfig]
-    # Run the next stage even when this one fails.
-    continue_on_failure: bool = False
-
-
-class PipelineConfig(Strict):
-    stages: list[StageConfig]
-    # Pipeline profiles were removed. Accepted and ignored so existing factory.yaml files load.
-    profiles: dict[str, list[str]] = Field(default_factory=dict, exclude=True)
-
-
 class PluginConfig(Strict):
-    # A python file relative to the project, or an importable module.
+    # A python file relative to the project, an importable module, or the name of a built-in
+    # plugin (always on; an entry for it only sets its options).
     path: str | None = None
     module: str | None = None
+    builtin: str | None = None
     # Explicitly allow this plugin to replace existing registrations.
     override: bool = False
     options: dict[str, Any] = Field(default_factory=dict)
@@ -252,8 +230,18 @@ class FactoryConfig(Strict):
     plugins: list[PluginConfig] = Field(default_factory=list)
     # When false, installed "dpf.plugins" entry points are ignored.
     entry_points: bool = True
-    # Artifact generators to run for every product, on top of the core SQL bundle.
-    artifacts: list[str] = Field(
-        default_factory=lambda: ["catalog", "docs", "monitors", "pii_lineage"]
-    )
-    pipeline: PipelineConfig | None = None
+    # Rule id -> severity, applied to every gate's findings.
+    severity: dict[str, Severity] = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _removed_keys(cls, data: Any) -> Any:
+        for key in ("pipeline", "artifacts"):
+            if isinstance(data, dict) and key in data:
+                raise ValueError(
+                    f"`{key}:` was removed: every check and artifact is a plugin, and a "
+                    "registered one always runs. Configure a built-in with a `plugins:` entry "
+                    "`{builtin: <name>, options: {...}}`, and set severities under `severity:`. "
+                    "See docs/PLUGINS.md."
+                )
+        return data

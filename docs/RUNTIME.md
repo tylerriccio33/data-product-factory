@@ -8,7 +8,6 @@ statement is transpiled with sqlglot at run time and thrown away.
 ```bash
 uv sync --extra runtime                 # duckdb is optional; the static factory works without it
 uv run dpf test attrition_signals       # runs customer_intel first, then attrition_signals
-uv run dpf test customer_intel --json   # same shape as the other commands' --json
 ```
 
 ## What a run does
@@ -84,3 +83,16 @@ A pass does not prove:
 
 Treat a DuckDB pass as "the logic and checks are sound on representative rows", not as a release
 signal. Run the bundle on a real Trino cluster before relying on it.
+
+## Snapshots
+
+`products/<product>/snapshots/<output>.csv` holds what the DuckDB run on the fixtures publishes, one
+file per output. It is an expected target for regressions, not proof about Trino. A run that
+published is compared with them in the same DuckDB session, so `dpf test` exits 1 and `dpf done`
+opens "Snapshots match" on `SNAP001` (differs; shows a few missing and extra rows) or `SNAP002` (no
+snapshot). Write or refresh them with `dpf test --update-snapshots`, review the CSVs, and commit.
+
+Fixtures should be a small sample of dev. Format: a header row, then rows sorted by their text; NULL
+is `\N`; booleans `true`/`false`; DECIMAL keeps its scale (`12.50`); timestamps `YYYY-MM-DD HH:MM:SS`;
+floats have 10 significant digits. Time-dependent SQL must use `dpf_as_of()` (fixed per
+environment through `as_of`); `now()` would make snapshots flaky.
