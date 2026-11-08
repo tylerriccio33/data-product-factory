@@ -73,6 +73,18 @@ class ModelAnalysis:
     # Column sets provably unique in this model's output.
     keys: set[frozenset[str]] = field(default_factory=set)
 
+    @property
+    def name(self) -> str:
+        return self.model.name
+
+    @property
+    def path(self) -> str:
+        return self.model.path
+
+    @property
+    def sql(self) -> str:
+        return self.model.sql
+
 
 @dataclass
 class ProductAnalysis:

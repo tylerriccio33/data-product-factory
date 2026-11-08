@@ -41,15 +41,6 @@ class Issue:
     product: str
     phase: str = ""
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "rule": self.rule,
-            "severity": self.severity.value,
-            "message": self.message,
-            "product": self.product,
-            "phase": self.phase,
-        }
-
 
 @dataclass
 class CheckResult:
@@ -66,18 +57,6 @@ class CheckResult:
     def blocking(self) -> bool:
         return self.status == "error" or (self.status == "failed" and self.severity == "error")
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "id": self.id,
-            "kind": self.kind,
-            "severity": self.severity,
-            "description": self.description,
-            "status": self.status,
-            "violations": self.violations,
-            "sample": self.sample,
-            "error": self.error,
-        }
-
 
 @dataclass
 class ProductRun:
@@ -88,17 +67,6 @@ class ProductRun:
     published: bool = False
     notes: list[str] = field(default_factory=list)
     issues: list[Issue] = field(default_factory=list)
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "product": self.product,
-            "status": self.status,
-            "published": self.published,
-            "statements_run": self.statements,
-            "checks": [c.to_dict() for c in self.checks],
-            "approximations": self.notes,
-            "issues": [i.to_dict() for i in self.issues],
-        }
 
 
 @dataclass
@@ -123,17 +91,6 @@ class RunReport:
     @property
     def all_issues(self) -> list[Issue]:
         return [*self.issues, *(i for p in self.products for i in p.issues)]
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "product": self.product,
-            "env": self.env,
-            "engine": self.engine,
-            "status": self.status,
-            "exit_code": self.exit_code,
-            "issues": [i.to_dict() for i in self.issues],
-            "products": [p.to_dict() for p in self.products],
-        }
 
 
 class _Session:

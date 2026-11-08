@@ -7,7 +7,7 @@ from pathlib import Path
 from support import CI, add_model, fast, findings_of, result, sub, write
 
 from dpf.findings import Severity, Status
-from dpf.gates.fluff import FluffConfig, build_config, fix_sql, lint_sql
+from dpf.plugins.builtin.fluff import FluffConfig, build_config, fix_sql, lint_sql
 
 PRODUCT = "customer_intel"
 
@@ -68,8 +68,7 @@ def test_given_a_severity_override_when_a_style_finding_fires_then_it_only_warns
 
     sub(root, f"{CI}/models/case_rollup.sql", "FROM stg_cases", "FROM  stg_cases")
     document = yaml.safe_load((root / "factory.yaml").read_text())
-    gates = document["pipeline"]["stages"][0]["gates"]
-    next(g for g in gates if g["uses"] == "sql.fluff")["severity"] = {"FLUFF.LT01": "warning"}
+    document["severity"] = {"FLUFF.LT01": "warning"}
     write(root, "factory.yaml", yaml.safe_dump(document, sort_keys=False))
     run = fast(root)
     assert findings_of(run, "FLUFF.LT01")[0].severity is Severity.WARNING

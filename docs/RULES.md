@@ -1,39 +1,41 @@
 # Rules and gates
 
 Every finding carries a rule ID, with a summary and fix (plugins add their own). `dpf done --explain RULE` prints any rule's entry, plugin rules included. This page lists
-the built-in rules, taken from `RULE_DOCS` in `src/dpf/gates/lint_rules.py`, and the built-in gates.
+the built-in rules and gates. Each built-in plugin (`src/dpf/plugins/builtin/<plugin>.py`) defines
+its gates and the `RULE_DOCS` for the rules they emit. Every built-in plugin is always on.
 
-The "Emitted by" column is derived from the rule prefix and the gate sources. Severity can change
-per pipeline gate (`severity: {RULE: warning}`).
+Severity can change per rule in `factory.yaml` (`severity: {RULE: warning}`).
 
 ## Gates
 
-| Gate | Kind | Summary |
-| --- | --- | --- |
-| codegen.verify | deterministic | The bundle is reproducible, valid Trino, stays in its footprint, and is complete |
-| command | external | Run any external tool as a gate, reading dpf JSON, SARIF, or an exit code |
-| contract.consumers | deterministic | Downstream products still resolve against this contract |
-| contract.schema | deterministic | Each model statically produces exactly the contracted columns and provable types |
-| docs.coverage | deterministic | Every output and column is documented, and the README is complete and not stale |
-| docs.examples | deterministic | Every SQL example in the README resolves against the contracts, so docs can't rot |
-| grain.proof | deterministic | Statically prove each output's grain from GROUP BYs, keys, and to-one joins |
-| lineage.policy | deterministic | Column-level lineage proves sensitive data is classified, or never published |
-| review.agent | agentic | Stub: agent reviews are not implemented, so nothing is reviewed |
-| runtime.duckdb | deterministic | Run setup, build, and every check on DuckDB with fixtures; publish only if clean |
-| sla.budget | deterministic | The promised freshness is achievable given input SLAs and the build schedule |
-| sql.fluff | deterministic | sqlfluff style and format lint of the product's authored model files (Trino) |
-| sql.lint | deterministic | Parse every model, then run all registered SQL lint rules |
+| Gate | Plugin | Kind | Summary |
+| --- | --- | --- | --- |
+| sql.lint | sql_lint | deterministic | Parse every model, then run all registered SQL lint rules |
+| contract.schema | contract | deterministic | Each model statically produces exactly the contracted columns and provable types |
+| contract.consumers | contract | deterministic | Downstream products still resolve against this contract |
+| codegen.verify | codegen | deterministic | The bundle is reproducible, valid Trino, stays in its footprint, and is complete |
+| lineage.policy | lineage | deterministic | Column-level lineage proves sensitive data is classified, or never published |
+| grain.proof | grain | deterministic | Statically prove each output's grain from GROUP BYs, keys, and to-one joins |
+| sla.budget | sla | deterministic | The promised freshness is achievable given input SLAs and the build schedule |
+| docs.coverage | docs | deterministic | Every output and column is documented, and the README is complete and not stale |
+| docs.examples | docs | deterministic | Every SQL example in the README resolves against the contracts, so docs can't rot |
+| sql.fluff | fluff | deterministic | sqlfluff style and format lint of the product's authored model files (Trino) |
+| runtime.duckdb | runtime | runtime | Run setup, build, and every check on DuckDB with fixtures; publish only if clean |
+| `<id>` per command | command | external | Run an external command; a non-zero exit is a finding (only when configured) |
+| `review.<rubric>` | review | agentic | Stub: agent reviews are not implemented, so nothing is reviewed (only when configured) |
 
-`kind` is one of `deterministic`, `agentic`, `external`. `dpf lint` skips `review.agent` and `runtime.duckdb`. `dpf done` runs the rest and groups the results; see [PLUGINS.md](PLUGINS.md). The default pipeline is a single `static` stage (everything except `review.agent`, `command`, and
-`runtime.duckdb`). A project can replace it under `pipeline:` in `factory.yaml`; see
-[PLUGINS.md](PLUGINS.md).
+`kind` is one of `deterministic`, `external`, `runtime`, `agentic`. `dpf lint` skips `runtime` and
+`agentic` gates; `dpf done` runs every gate and groups the results; see [PLUGINS.md](PLUGINS.md).
+Gates run in registration order (the table's), and a gate whose `needs` did not pass is blocked
+(`GATE001`): `contract.schema`, `lineage.policy`, `grain.proof` and `docs.examples` need
+`sql.lint`; `codegen.verify` and `runtime.duckdb` need `contract.schema`.
 
 ## Rules
 
 | Rule | Emitted by | Summary | Fix |
 | --- | --- | --- | --- |
 | GATE000 | any gate | A gate crashed | Read the exception in the finding, then fix the gate or its inputs. |
-| GATE001 | pipeline | A gate was held back because something it depends on did not pass | |
+| GATE001 | any gate with `needs` | A gate was held back because something it depends on did not pass | |
 | LOAD001 | project load (every command) | A required product file is missing | See `dpf init`. |
 | LOAD002 | project load (every command) | A YAML file does not match its schema | Fix the named field. |
 | LOAD003 | project load (every command) | A YAML file does not parse |  |
@@ -71,7 +73,7 @@ per pipeline gate (`severity: {RULE: warning}`).
 | LINEAGE002 | lineage.policy | A column with a forbidden tag reaches an output |  |
 | LINEAGE003 | lineage.policy | A product weakens a pii or restricted classification from its upstream product |  |
 | LINEAGE004 | lineage.policy | A tagged source column only shapes rows (WHERE, JOIN, GROUP BY, HAVING): a warning | Confirm nothing can be inferred, or classify the output. |
-| MON001 | codegen.verify | A contract SLA or source freshness promise has no generated monitor | Add `monitors` to `artifacts` in factory.yaml. |
+| MON001 | codegen.verify | A contract SLA or source freshness promise has no generated monitor | Remove the plugin that overrides the `monitors` artifact. |
 | SLA001 | sla.budget | The freshness SLA is shorter than the build schedule |  |
 | SLA002 | sla.budget | The freshness SLA cannot be met given its inputs |  |
 | SLA003 | sla.budget | An input declares no freshness SLA, so the budget is unprovable |  |
@@ -83,7 +85,7 @@ per pipeline gate (`severity: {RULE: warning}`).
 | DOC006 | docs.coverage | A `TODO(dpf)` scaffold placeholder is left in product.yaml, contract.yaml, the README, or an example catalog the product consumes | Replace it with real content; for the example catalog, write the real one. |
 | DOC010 | docs.examples | A SQL example in the README doesn't work |  |
 | CONSUMER002 | contract.consumers | A consumer reads a column this contract no longer offers |  |
-| REVIEW001 | review.agent | Agent reviews are not implemented: this step reported nothing |  |
+| REVIEW001 | review.<rubric> | Agent reviews are not implemented: this step reported nothing |  |
 | SEM001 | sql.lint | A WHERE clause cancels a LEFT JOIN | Move the predicate into the ON clause, or use INNER JOIN if that's what is meant. |
 | SEM002 | sql.lint | NOT IN over a subquery that may contain NULL | Use NOT EXISTS, or filter the subquery with IS NOT NULL. |
 | SEM003 | sql.lint | A join compares columns of different types | CAST both sides to the same type. |
@@ -95,9 +97,9 @@ per pipeline gate (`severity: {RULE: warning}`).
 | FLUFF.PRS | sql.fluff | sqlfluff cannot parse a model | Fix the syntax at the reported line and column. |
 | FLUFF.TMP | sql.fluff | sqlfluff could not template a model | Fix the reported text. |
 | FLUFF.<code> | sql.fluff | A sqlfluff style rule, e.g. FLUFF.LT01 (layout), CP01 (capitalisation) | `dpf lint --fix` autofixes most. |
-| EXT001 | command | An external gate reported a problem |  |
-| EXT002 | command | An external gate failed to run or produced unreadable output |  |
-| RUNTIME001 | runtime.duckdb | The DuckDB runtime is not installed | `uv sync --extra runtime`, or remove the gate from the pipeline. |
+| EXT001 | command | An external command gate exited non-zero | Read the tool's output. |
+| EXT002 | command | An external command gate could not start or timed out |  |
+| RUNTIME001 | runtime.duckdb | The DuckDB runtime is not installed | `uv sync --extra runtime`. |
 | RUNTIME002 | runtime.duckdb | A source table has no fixture, so the runtime would prove nothing | Add `fixtures/<catalog>/<table>.csv`. See docs/RUNTIME.md. |
 | RUNTIME003 | runtime.duckdb | A setup, build, or publish statement cannot be transpiled faithfully or failed to run | Fix the SQL, or rewrite it in a form DuckDB can express. |
 | RUNTIME004 | runtime.duckdb | A generated check returned violating rows on the fixtures (warning-severity checks warn only) | Fix the model or contract, or an unrealistic fixture. |
@@ -134,7 +136,7 @@ sources (`modeled: false`) are traced like any other source.
 
 ## SLA monitors (monitors artifact)
 
-The `monitors` artifact (on by default) writes `monitors.sql` and `monitors.json` into every bundle:
+The built-in `monitors` artifact writes `monitors.sql` and `monitors.json` into every bundle:
 one freshness monitor per output (from `"<table>$snapshots"` `committed_at`) and one per consumed
 source with a `freshness_sla` (stream sources by their declared event time, batch sources by
 snapshot commit time). Each query returns one row with `breached`. `MON001` fires when the
@@ -150,8 +152,9 @@ id `FLUFF.<sqlfluff code>`, with file, line and column. Change severity by that 
 tables, so no preprocessing is needed. `-- noqa: LT05` comments work as in sqlfluff.
 
 Configuration layers, later wins: dpf defaults, the project's `.sqlfluff` (read from the project
-root only, user-level sqlfluff config is ignored so results are reproducible), then gate `with:`
-options (`rules`, `exclude_rules`, `max_line_length`, `config` for an extra file).
+root only, user-level sqlfluff config is ignored so results are reproducible), then the `fluff`
+plugin's options in factory.yaml (`- builtin: fluff` with `options:` `rules`, `exclude_rules`,
+`max_line_length`, `config` for an extra file).
 
 Defaults: two-space indent, 100 columns (as ruff), lower-case function names (`dpf_as_of()`,
 `date_diff`, `cast`). Every other sqlfluff rule is on, except the ones dpf already owns or that

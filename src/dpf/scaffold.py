@@ -120,9 +120,9 @@ TODO(dpf) What it does not cover.
 PLUGIN = '''\
 """Plugin {name}. A lint rule that runs for every model inside the sql.lint gate."""
 
-from dpf.plugins import LintContext, PluginRegistry, RuleDoc, Severity
+from dpf.plugins import LintContext, Registry, RuleDoc, Severity
 
-DPF_API_VERSION = 1
+DPF_API_VERSION = 2
 
 
 def model_has_comment(ctx: LintContext):
@@ -137,7 +137,7 @@ def model_has_comment(ctx: LintContext):
         )
 
 
-def register(registry: PluginRegistry, options: dict) -> None:
+def register(registry: Registry, options: dict) -> None:
     registry.add_lint_rule(
         "{name}.model_has_comment",
         model_has_comment,

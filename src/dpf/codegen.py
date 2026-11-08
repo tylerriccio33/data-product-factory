@@ -25,9 +25,7 @@ from dpf.errors import FactoryError
 from dpf.findings import Severity
 from dpf.hashing import digest, hash_bytes
 from dpf.models import ContractOutput, EnvironmentConfig
-from dpf.plugins.api import CoreArtifactContext
-from dpf.plugins.bridge import artifact_context
-from dpf.plugins.registry import Registry
+from dpf.plugins.api import ArtifactContext
 from dpf.project import Product, Project
 from dpf.sql.analysis import DIALECT, ProjectAnalysis, Ref, parse_query, rewrite_tables
 
@@ -117,13 +115,6 @@ class CompiledProduct:
     build_statements: list[str]
     checks: list[CompiledCheck]
     publish_statements: list[str]
-
-
-def _run_artifact(registry: Registry, name: str, ctx: CoreArtifactContext) -> dict[str, str]:
-    """Built-in generators get the factory's context; plugin generators the frozen public view."""
-    generator = registry.artifact(name)  # raises the standard error for an unknown name
-    builtin = registry.artifacts[name].plugin == "builtin"
-    return generator(ctx if builtin else artifact_context(ctx))
 
 
 def physical_mapper(project: Project, product: Product, naming: Naming):
@@ -435,12 +426,15 @@ def render_bundle(
     """Every file in the bundle as {relative path: content}, including the manifest."""
     product = compiled.product
     files = render_core_files(compiled)
-    registry = project.registry
-    for artifact in project.config.artifacts:
-        generated = _run_artifact(
-            registry, artifact, CoreArtifactContext(project, analysis, compiled)
-        )
-        for path, content in generated.items():
+    ctx = ArtifactContext(
+        project=project,
+        project_analysis=analysis,
+        product=product,
+        env=compiled.env,
+        compiled=compiled,
+    )
+    for artifact, generator in project.registry.artifacts.items():
+        for path, content in generator.value(ctx).items():
             if path in files or path == MANIFEST:
                 raise FactoryError(f"Artifact {artifact!r} tried to overwrite {path}")
             files[path] = content

@@ -3,14 +3,11 @@ findings, never a silent pass (the qualified `p.no_such_column` used to pass `dp
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
 from support import AS, CI, add_model
 from typer.testing import CliRunner
-
-from dpf.cli import app
 
 runner = CliRunner()
 
@@ -47,10 +44,12 @@ CASES = {
 
 
 def lint_json(root: Path, product: str):
-    result = runner.invoke(app, ["lint", product, "--format", "json"])
-    document = json.loads(result.output)
-    findings = [f for r in document["results"] for f in r["findings"]]
-    return result.exit_code, findings
+    from dpf.pipeline import LINT_SKIPS, run_pipeline
+    from dpf.project import load_project
+
+    run = run_pipeline(load_project(root), [product], skip_kinds=LINT_SKIPS)
+    findings = [f.model_dump(mode="json") for r in run.results for f in r.findings]
+    return run.exit_code, findings
 
 
 @pytest.mark.parametrize(("where", "sql"), list(CASES.values()), ids=list(CASES))

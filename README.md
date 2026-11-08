@@ -37,7 +37,7 @@ project by looking for `factory.yaml` in the current directory or a parent.
 | Command | Purpose |
 | --- | --- |
 | `dpf init NAME` | In a directory with no `factory.yaml`: set up the project and its first product `NAME`. Otherwise: add a product template. `dpf init --plugin NAME` writes a plugin. |
-| `dpf lint [PRODUCT]` | Run every static, policy, and plugin gate. `--fix` autofixes style first. |
+| `dpf lint [PRODUCT]` | Run every static gate of every plugin (built-in and yours). `--fix` autofixes style first. |
 | `dpf done [PRODUCT]` | The checklist: what is finished, what is left, and `Next:` the one thing to do. Writes nothing. Also `--explain RULE`, `--lineage`, `--pii`, `--graph`, `--catalog`, `--diff`. |
 | `dpf test [PRODUCT]` | Run the bundle on DuckDB against fixtures. |
 | `dpf sync [PRODUCT]` | Update the contract from the SQL, then write the bundle to `target/`. |
@@ -51,7 +51,6 @@ cd examples/banking
 uv run dpf done                        # the checklist. Exit 0 means every product is complete
 uv run dpf done customer_intel --lineage customer_profile.email   # also --pii, --graph, --catalog, --diff, --explain RULE
 uv run dpf lint                        # every static gate. Exit 0 means clean
-uv run dpf lint --format json          # the same, for an agent
 uv run dpf test customer_intel         # run the bundle on DuckDB with fixtures/
 uv run dpf sync                        # contracts from SQL, bundles to target/ci/<product>/
 uv run dpf sync --check                # writes nothing; exit 1 if the contract or a bundle is stale
@@ -75,7 +74,7 @@ an agent.
 ## Authoring layout
 
 ```text
-factory.yaml                    environments, catalogs, plugins, artifacts, pipeline
+factory.yaml                    environments, catalogs, plugins (and built-in plugin options), severity
 catalogs/<catalog>.yaml         source tables: physical name, columns, key, freshness SLA
 fixtures/<catalog>/<table>.csv  optional test data per source table, for `dpf test` and runtime.duckdb
 plugins/                        local plugins (optional)
@@ -94,8 +93,8 @@ target/<env>/<product>/         generated bundles (gitignored)
   A type that can't be inferred is written as `UNKNOWN`: cast the expression in the SQL. It then
   writes the bundle. `--check` writes nothing and exits 1 if the contract or any bundle is stale or
   was edited by hand.
-- There is no way to accept a finding: fix it. A pipeline gate can change a rule's severity in
-  `factory.yaml`.
+- There is no way to accept a finding: fix it. `severity: {RULE: warning}` in `factory.yaml` can
+  change a rule's severity.
 - `dpf init` fills `product.yaml`, `contract.yaml` and the README with `TODO(dpf)` text, and a new
   project gets an example catalog and fixture. Every leftover marker is an error (`DOC006`), and
   so is consuming the example catalog, so `dpf done` stays open until they are real.
@@ -140,23 +139,23 @@ rows), then 04. The factory does not run any of them and does not enforce that o
 
 ## Options
 
-`dpf lint [PRODUCT...] [-f FORMAT] [-o FILE] [--env E] [-g GATE] [--fix]`: runs every static stage
-(not `runtime.duckdb` or `review.agent`; `dpf done` runs those); report formats
-(`--format`) are `text` (default), `json`, `sarif`, `junit`, `github`; `-g` runs only the named
-gates; `--fix` applies sqlfluff's autofixes to the model files before linting.
+`dpf lint [PRODUCT...] [-o FILE] [--env E] [-g GATE] [--fix]`: runs every registered gate except
+the runtime and agentic ones (`runtime.duckdb`, `review.*`; `dpf done` runs those) and prints a
+text report (`-o` writes it to a file); `-g` runs only the named gates; `--fix` applies sqlfluff's
+autofixes to the model files before linting. Output is text only.
 
-`dpf test [PRODUCT] [--env E] [--json]`: runs the product and everything upstream; publishes only
+`dpf test [PRODUCT] [--env E]`: runs the product and everything upstream; publishes only
 if no ERROR check returns rows. See [docs/RUNTIME.md](docs/RUNTIME.md).
 
-`dpf sync [PRODUCT...] [--env E] [--check] [--json]`: the outputs are the entries under `outputs:`
+`dpf sync [PRODUCT...] [--env E] [--check]`: the outputs are the entries under `outputs:`
 in `contract.yaml`; add an entry (empty `grain` and `columns` are fine) to publish another model.
 
-`dpf done [PRODUCT] [--env E] [--json]`: runs every gate (not only what `dpf lint` runs) plus the
-DuckDB test run, and prints items: SQL written, Contract in sync, Lint clean, Docs complete, PII
+`dpf done [PRODUCT] [--env E]`: runs every gate (not only what `dpf lint` runs, so the DuckDB test
+run too) and prints items: SQL written, Contract in sync, Lint clean, Docs complete, PII
 classified, SLA and monitors, Custom rules (plugin and `command` gates), Tests pass, Bundle up to
 date, and Agent review (a stub, shown `[-]` and never counted). Each open item shows its findings
 (file:line, rule, fix); an item held up by an earlier one says so. `Next:` is the first thing to
-do. `--json` has the same items with stable ids. It writes nothing. One view per call:
+do. It writes nothing. One view per call:
 `--explain RULE`, `--lineage [OUTPUT[.COLUMN]]` and `--pii [OUTPUT[.COLUMN]]` (after `PRODUCT`),
 `--graph`, `--catalog [SOURCE]`, `--diff [REF]` (contract changes since a git ref, default the
 merge-base with main, and the semver bump they call for: a printed suggestion only).
@@ -167,7 +166,8 @@ The local DuckDB runtime (`uv sync --extra runtime`) can exercise a bundle again
 the bundle itself is unchanged and Trino stays the only deployment target. Read
 [docs/RUNTIME.md](docs/RUNTIME.md) for what that does and does not prove.
 
-Plugins, gates, and the pipeline are covered in [docs/PLUGINS.md](docs/PLUGINS.md). Every rule and
+Every check is a plugin: the built-in ones are always on, and yours are added on top. See
+[docs/PLUGINS.md](docs/PLUGINS.md). Every rule and
 built-in gate is listed in [docs/RULES.md](docs/RULES.md). Agent instructions are in
 [AGENTS.md](AGENTS.md).
 
@@ -193,8 +193,8 @@ data.
   and verifies each contract guarantee has one. It does not run them, and nothing stops
   `04_publish.sql` from being run after skipping them.
 - **Business logic correctness is not proven.** The factory checks mechanics: types, grain,
-  lineage, docs. Whether a metric means what its name says is not computable. The `review.agent`
-  gate is a stub: it is registered so a pipeline can name it, and it reports that no review ran.
+  lineage, docs. Whether a metric means what its name says is not computable. The `review` plugin
+  is a stub: each `review.<rubric>` gate reports that no review ran.
 - **Manifests detect drift and accidental edits, not forgery.** A manifest is unsigned JSON with
   content hashes. Someone who deliberately rewrites it consistently can produce files that verify.
 

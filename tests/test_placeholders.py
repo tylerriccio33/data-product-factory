@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
@@ -124,7 +123,10 @@ def test_given_a_consumed_example_catalog_when_running_done_then_it_stays_open_u
         "catalogs/core.yaml",
         "# TODO(dpf) example\n" + (chdir_root / "catalogs/core.yaml").read_text(),
     )
-    document = json.loads(invoke("done", "--json", "customer_intel").output)
+    from dpf.checklist import build_checklist
+    from dpf.project import load_project
+
+    document = build_checklist(load_project(), ["customer_intel"], None).to_dict()
     [docs] = [i for p in document["products"] for i in p["items"] if i["id"] == "docs_complete"]
     assert docs["status"] == "open"
     assert docs["findings"][0]["file"] == "catalogs/core.yaml"

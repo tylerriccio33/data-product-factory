@@ -8,7 +8,6 @@ statement is transpiled with sqlglot at run time and thrown away.
 ```bash
 uv sync --extra runtime                 # duckdb is optional; the static factory works without it
 uv run dpf test attrition_signals       # runs customer_intel first, then attrition_signals
-uv run dpf test customer_intel --json   # same shape as the other commands' --json
 ```
 
 ## What a run does

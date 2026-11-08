@@ -37,52 +37,10 @@ def test_a_failed_need_blocks_dependents_but_not_independent_gates(root: Path) -
     assert run.exit_code == 1
 
 
-def test_a_failed_stage_blocks_the_next_stage(root: Path) -> None:
+def test_a_plugin_gate_runs_even_when_a_builtin_fails(root: Path) -> None:
     add_model(root, CI, "broken", "SELECT (1 +")
-    run = fast(root, products=["customer_intel"])
-    policy = [r for r in run.for_product("customer_intel") if r.stage == "policy"]
-    assert policy
-    assert all(r.status is Status.BLOCKED for r in policy)
-
-
-def test_continue_on_failure_lets_the_next_stage_run(root: Path) -> None:
-    add_model(root, CI, "broken", "SELECT (1 +")
-    yaml_edit(
-        root,
-        "factory.yaml",
-        lambda d: d["pipeline"]["stages"][0].update(continue_on_failure=True),
-    )
     run = fast(root, products=["customer_intel"])
     assert result(run, "customer_intel", "bank.money_is_decimal").status is Status.PASSED
-
-
-def test_allow_failure_downgrades_errors_to_warnings(root: Path) -> None:
-    add_model(
-        root,
-        CI,
-        "eqnull",
-        "SELECT customer_id\nFROM source.core.customers\nWHERE closed_at = NULL\n",
-    )
-    yaml_edit(
-        root,
-        "factory.yaml",
-        lambda d: d["pipeline"]["stages"][0]["gates"][0].update(allow_failure=True),
-    )
-    run = fast(root, products=["customer_intel"])
-    gate = result(run, "customer_intel", "sql.lint")
-    assert gate.status is Status.PASSED
-    assert any(f.rule == "SEM005" and f.severity is Severity.WARNING for f in gate.findings)
-    assert run.exit_code == 0
-
-
-def test_gate_filters_by_product_and_tag(root: Path) -> None:
-    yaml_edit(
-        root,
-        "factory.yaml",
-        lambda d: d["pipeline"]["stages"][0]["gates"][5].update(products=["attrition_signals"]),
-    )
-    run = fast(root)
-    assert [r.product for r in run.results if r.gate_id == "sla.budget"] == ["attrition_signals"]
 
 
 def test_only_gates_restricts_the_run(root: Path) -> None:
@@ -117,7 +75,7 @@ def test_severity_override_can_promote_a_warning_to_a_failure(root: Path) -> Non
     yaml_edit(
         root,
         "factory.yaml",
-        lambda d: d["pipeline"]["stages"][0]["gates"][0].update(severity={"SQL007": "error"}),
+        lambda d: d.__setitem__("severity", {"SQL007": "error"}),
     )
     yaml_edit(
         root,
@@ -151,7 +109,7 @@ def test_severity_override_can_demote_an_error(root: Path) -> None:
     yaml_edit(
         root,
         "factory.yaml",
-        lambda d: d["pipeline"]["stages"][0]["gates"][0].update(severity={"SEM005": "warning"}),
+        lambda d: d.__setitem__("severity", {"SEM005": "warning"}),
     )
     run = fast(root)
     assert findings_of(run, "SEM005")[0].severity is Severity.WARNING
@@ -170,7 +128,7 @@ def test_severity_changes_apply_without_rerunning_the_gate(root: Path) -> None:
     yaml_edit(
         root,
         "factory.yaml",
-        lambda d: d["pipeline"]["stages"][0]["gates"][0].update(severity={"SEM005": "warning"}),
+        lambda d: d.__setitem__("severity", {"SEM005": "warning"}),
     )
     second = run_pipeline(load(root))
     assert second.exit_code == 0
@@ -188,8 +146,9 @@ def test_review_stubs_never_change_the_exit_code(root: Path) -> None:
 
 def test_given_lint_skips_when_run_then_runtime_and_review_gates_are_left_out(root: Path) -> None:
     run = fast(root)
-    assert {r.uses for r in run.results}.isdisjoint({"runtime.duckdb", "review.agent"})
-    assert {r.stage for r in run.results} == {"static", "policy"}
+    gates = {r.gate_id for r in run.results}
+    assert gates.isdisjoint({"runtime.duckdb", "review.semantic"})
+    assert {"sql.lint", "bank.money_is_decimal", "bank.owner_directory"} <= gates
 
 
 def test_blocked_without_a_cause_is_still_not_success(root: Path) -> None:
@@ -197,7 +156,7 @@ def test_blocked_without_a_cause_is_still_not_success(root: Path) -> None:
     from dpf.pipeline import PipelineRun
 
     blocked = GateResult(
-        gate_id="g", uses="g", kind=GateKind.DETERMINISTIC, product="p", status=Status.BLOCKED
+        gate_id="g", plugin="p", kind=GateKind.DETERMINISTIC, product="p", status=Status.BLOCKED
     )
     assert PipelineRun(results=[blocked]).exit_code == 1
     assert (
@@ -207,11 +166,3 @@ def test_blocked_without_a_cause_is_still_not_success(root: Path) -> None:
         == 1
     )
     assert PipelineRun().exit_code == 0
-
-
-def test_finding_identity_ignores_line_numbers_but_not_content() -> None:
-    a = Finding(rule="R", severity=Severity.ERROR, message="m", file="f", line=1)
-    b = a.model_copy(update={"line": 99})
-    c = a.model_copy(update={"message": "other"})
-    assert a.identity == b.identity
-    assert a.identity != c.identity

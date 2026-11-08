@@ -1,4 +1,4 @@
 # Style lint for authored models (the sql.fluff gate). The dialect (trino) and the raw templater
 # are fixed by dpf. Defaults (two-space indent, 100 columns, lower-case functions, no reference
-# rules) live in src/dpf/gates/fluff.py; keep this file for project-specific overrides only.
+# rules) live in src/dpf/plugins/builtin/fluff.py; keep this file for project-specific overrides only.
 [sqlfluff]

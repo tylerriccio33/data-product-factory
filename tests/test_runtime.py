@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import csv
 import io
-import json
 import sys
 from pathlib import Path
 
@@ -369,27 +368,21 @@ def test_given_the_demo_when_listing_plugins_then_the_gate_and_rules_are_documen
 # --- CLI -------------------------------------------------------------------------------------
 
 
-def test_given_good_fixtures_when_dpf_test_then_exit_zero_with_json(chdir_root: Path) -> None:
-    result = cli.invoke(app, ["test", "attrition_signals", "--json"])
+def test_given_good_fixtures_when_dpf_test_then_exit_zero(chdir_root: Path) -> None:
+    result = cli.invoke(app, ["test", "attrition_signals"])
     assert result.exit_code == 0, result.output
-    document = json.loads(result.output)
-    assert document["status"] == "published"
-    assert document["exit_code"] == 0
-    assert [p["product"] for p in document["products"]] == ["customer_intel", "attrition_signals"]
-    assert all(p["published"] for p in document["products"])
+    assert "attrition_signals on duckdb (ci): PUBLISHED" in result.output
+    assert "  customer_intel: published" in result.output
+    assert "  attrition_signals: published" in result.output
 
 
 def test_given_a_failing_check_when_dpf_test_then_exit_four_and_no_publish(
     chdir_root: Path,
 ) -> None:
     _accepted_values(chdir_root)
-    result = cli.invoke(app, ["test", "customer_intel", "--json"])
-    assert result.exit_code == 4, result.output
-    document = json.loads(result.output)
-    assert document["status"] == "blocked"
-    assert document["products"][0]["published"] is False
     text = cli.invoke(app, ["test", "customer_intel"])
-    assert text.exit_code == 4
+    assert text.exit_code == 4, text.output
+    assert "customer_intel on duckdb (ci): BLOCKED" in text.output
     assert "Not published" in text.output
     assert "RUNTIME004" in text.output
 
@@ -402,12 +395,10 @@ def test_given_a_missing_fixture_when_dpf_test_then_exit_one(chdir_root: Path) -
 
 
 def test_given_no_product_when_dpf_test_then_every_product_runs(chdir_root: Path) -> None:
-    result = cli.invoke(app, ["test", "--json"])
+    result = cli.invoke(app, ["test"])
     assert result.exit_code == 0, result.output
-    assert [d["product"] for d in json.loads(result.output)] == [
-        "customer_intel",
-        "attrition_signals",
-    ]
+    heads = [line.split(" on ")[0] for line in result.output.splitlines() if " on duckdb" in line]
+    assert heads == ["customer_intel", "attrition_signals"]
 
 
 def test_given_a_failing_check_when_dpf_test_runs_every_product_then_exit_four(

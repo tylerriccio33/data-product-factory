@@ -1,67 +1,63 @@
-"""The runtime gate: run the product's bundle on a local engine against fixture data."""
+"""runtime.duckdb: run the product's bundle on DuckDB against fixture data (docs/RUNTIME.md).
+
+It is a RUNTIME gate, so `dpf lint` skips it; `dpf done` shows it as "Tests pass". `dpf test`
+runs the same `run_on_duckdb` and prints the full report.
+"""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from typing import Literal
+from typing import Any
 
-from pydantic import BaseModel, ConfigDict
+from dpf.findings import GateKind, GateOutcome
+from dpf.plugins import API_VERSION, Gate, GateContext, Registry, RuleDoc
+from dpf.runtime import RuntimeUnavailableError
+from dpf.runtime.runner import run_on_duckdb
 
-from dpf.findings import Finding, GateOutcome
-from dpf.plugins.api import CoreGateContext, Gate, RuleDoc
-from dpf.runtime import RuntimeUnavailableError, create_engine
-from dpf.runtime.runner import run_product
-
-
-class RuntimeConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    engine: Literal["duckdb"] = "duckdb"
+DPF_API_VERSION = API_VERSION
+RUN_PHASES = {"checks", "build", "publish"}
 
 
 class DuckDbRuntimeGate(Gate):
     id = "runtime.duckdb"
     summary = "Run setup, build, and every check on DuckDB with fixtures; publish only if clean"
-    Config = RuntimeConfig
+    kind = GateKind.RUNTIME
+    needs = ("contract.schema",)
 
-    def run(self, ctx: CoreGateContext) -> GateOutcome | Iterator[Finding]:
+    def run(self, ctx: GateContext) -> GateOutcome:
+        name = ctx.product.name
         try:
-            engine = create_engine(ctx.config.engine)
+            report = run_on_duckdb(ctx.project, ctx.project_analysis, name, ctx.env)
         except RuntimeUnavailableError as exc:
-            return GateOutcome(
-                findings=[ctx.finding("RUNTIME001", str(exc), hint="uv sync --extra runtime")]
-            )
-        try:
-            report = run_product(
-                ctx.project, ctx.project_analysis, ctx.product.name, ctx.env, engine
-            )
-        finally:
-            engine.close()
+            finding = ctx.finding("RUNTIME001", str(exc), hint="uv sync --extra runtime")
+            return GateOutcome(findings=[finding], metrics={"published": False})
         contract_file = f"{ctx.product.rel_dir}/contract.yaml"
+        # This product's problems only: an upstream product reports its own.
+        own = [*report.issues, *(i for p in report.products if p.product == name for i in p.issues)]
         findings = [
             ctx.finding(
-                issue.rule,
-                issue.message,
-                issue.severity,
-                file=contract_file if issue.phase in {"checks", "build", "publish"} else None,
+                i.rule,
+                i.message,
+                i.severity,
+                file=contract_file if i.phase in RUN_PHASES else None,
             )
-            for issue in report.all_issues
+            for i in own
         ]
         checks = [c for p in report.products for c in p.checks]
         metrics = {
             "status": report.status,
             "checks_run": len(checks),
             "checks_failed": sum(1 for c in checks if c.status != "passed"),
-            "published": all(p.published for p in report.products) and bool(report.products),
+            "published": report.exit_code == 0,
         }
         return GateOutcome(findings=findings, metrics=metrics)
 
 
-RUNTIME_RULE_DOCS = [
+RULE_DOCS = [
     RuleDoc(
         "RUNTIME001",
         "The DuckDB runtime is not installed",
         "runtime.duckdb needs the optional duckdb package, so it cannot say anything.",
-        "`uv sync --extra runtime`, or remove the gate from the pipeline.",
+        "`uv sync --extra runtime`.",
     ),
     RuleDoc(
         "RUNTIME002",
@@ -103,3 +99,9 @@ RUNTIME_RULE_DOCS = [
         fix="Fix the upstream product's findings first.",
     ),
 ]
+
+
+def register(registry: Registry, options: dict[str, Any]) -> None:
+    registry.add_gate(DuckDbRuntimeGate)
+    for doc in RULE_DOCS:
+        registry.add_rule_doc(doc)
