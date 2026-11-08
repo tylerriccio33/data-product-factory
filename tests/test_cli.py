@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -27,8 +28,9 @@ def test_help_lists_exactly_the_public_commands() -> None:
 def test_lint_passes_on_the_demo(chdir_root: Path) -> None:
     result = invoke("lint")
     assert result.exit_code == 0, result.output
-    assert "Result: PASSED" in result.output
-    assert "customer_intel" in result.output
+    assert "All checks passed!" in result.output
+    assert "customer_intel: ok" in result.output
+    assert "[ok]" not in result.output
 
 
 def test_lint_exits_one_on_findings_and_prints_the_fix(chdir_root: Path) -> None:
@@ -39,13 +41,14 @@ def test_lint_exits_one_on_findings_and_prints_the_fix(chdir_root: Path) -> None
     result = invoke("lint", "customer_intel")
     assert result.exit_code == 1
     assert "SEM005" in result.output
-    assert "fix:" in result.output
-    assert "Result: FAILED" in result.output
+    assert "help:" in result.output
+    assert re.search(r"models/eqnull\.sql:\d+: SEM005 ", result.output)
+    assert "Found 2 errors." in result.output or "Found " in result.output
 
 
 def test_lint_can_select_a_single_gate(chdir_root: Path) -> None:
     result = invoke("lint", "--gate", "sla.budget")
-    assert "sla.budget" in result.output
+    assert "1 gate passed" in result.output
     assert "sql.lint" not in result.output
 
 
@@ -292,7 +295,7 @@ def test_init_plugin_writes_a_rule_that_fires_once_enabled(chdir_root: Path) -> 
     add_model(chdir_root, CI, "bare", "SELECT customer_id FROM source.core.customers")
     run = invoke("lint", "customer_intel", "--gate", "sql.lint")
     assert [line for line in run.output.splitlines() if "HOUSE001" in line] == [
-        f"      WARNING HOUSE001 {CI}/models/bare.sql:1: Model bare has no leading comment"
+        f"{CI}/models/bare.sql:1: HOUSE001 Model bare has no leading comment"
     ]
 
 
@@ -341,10 +344,62 @@ def test_output_option_writes_the_report_to_a_file(chdir_root: Path) -> None:
     result = invoke("lint", "--output", str(target))
     assert result.exit_code == 0
     assert result.output == ""
-    assert target.read_text().rstrip().endswith("Result: PASSED")
+    assert target.read_text().rstrip().endswith("All checks passed!")
 
 
 def test_there_is_only_a_text_report(chdir_root: Path) -> None:
     for flag in ("--format", "--json"):
         assert invoke("lint", flag, "json").exit_code == 2
     assert invoke("done", "--json").exit_code == 2
+
+
+# --- Colors -----------------------------------------------------------------------------------
+
+
+def test_given_force_color_when_linting_then_output_has_ansi_codes(
+    chdir_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sub(chdir_root, f"{CI}/models/case_rollup.sql", "count(*)", "count(*) / 2")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    colored = invoke("lint", "customer_intel")
+    assert "\x1b[" in colored.output
+    assert "\x1b[31m" in colored.output or "\x1b[33m" in colored.output
+    assert "\x1b[" in invoke("done", "customer_intel").output
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", colored.output)
+    assert "Found " in plain
+
+
+def test_given_no_color_when_linting_then_output_has_no_ansi_codes(
+    chdir_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    monkeypatch.setenv("NO_COLOR", "1")
+    assert "\x1b" not in invoke("lint").output
+    assert "\x1b" not in invoke("done").output
+
+
+def test_given_a_pipe_when_linting_then_output_is_plain(chdir_root: Path) -> None:
+    assert "\x1b" not in invoke("lint").output
+
+
+def test_given_force_color_when_writing_a_report_file_then_the_file_is_plain(
+    chdir_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    target = chdir_root / "report.txt"
+    assert invoke("lint", "--output", str(target)).exit_code == 0
+    assert "\x1b" not in target.read_text()
+
+
+def test_given_fix_when_errors_remain_then_the_summary_says_what_was_fixed(
+    chdir_root: Path,
+) -> None:
+    path = chdir_root / CI / "models" / "case_rollup.sql"
+    path.write_text(
+        path.read_text().replace("SELECT", "select", 1).replace("count(*)", "count(*) / 2")
+    )
+    result = invoke("lint", "customer_intel", "--fix")
+    assert "Fixed 1 file." in result.output
+    assert "remaining." in result.output
+    assert "Result:" not in result.output

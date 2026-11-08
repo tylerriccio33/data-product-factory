@@ -72,6 +72,14 @@ def test_given_the_scaffold_when_linting_then_every_placeholder_is_a_doc006_erro
         assert any(word in m for m in text), word
 
 
+def test_given_the_scaffolded_example_catalog_when_consumed_then_doc006_ignores_it(
+    fresh: Path,
+) -> None:
+    sub(fresh, f"{PRODUCT}/product.yaml", "sources: []", "sources: [example.orders]")
+    assert not [f for f in doc006(fresh) if f.file.startswith("catalogs/")]
+    assert "TODO(dpf)" not in (fresh / "catalogs/example.yaml").read_text()
+
+
 def test_given_placeholder_use_cases_when_linting_then_doc005_is_not_satisfied(
     fresh: Path,
 ) -> None:

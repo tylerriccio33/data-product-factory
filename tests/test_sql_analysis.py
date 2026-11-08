@@ -15,11 +15,13 @@ SCHEMA: dict[str, Any] = {
     "t": {"id": "int", "a": "int", "b": "varchar", "d": "date"},
     "u": {"id": "int", "x": "int"},
     "w": {"k": "int", "id": "int"},
+    "m": {"amt": "decimal(18, 2)"},
 }
 KEYS = {"t": {frozenset({"id"})}, "u": {frozenset({"id"})}, "w": {frozenset({"k"})}}
 TYPES: dict[str, dict[str, str | None]] = {
     "t": {"id": "INTEGER", "a": "INTEGER", "b": "VARCHAR", "d": "DATE"},
     "u": {"id": "INTEGER", "x": "BIGINT"},
+    "m": {"amt": "DECIMAL(18, 2)"},
 }
 
 
@@ -171,7 +173,7 @@ def test_types_of_aggregates_and_comparisons() -> None:
         "c": "BIGINT",
         "m": "INTEGER",
         "lo": "DATE",
-        "total": None,
+        "total": "BIGINT",
         "gt": "BOOLEAN",
         "isnull": "BOOLEAN",
         "inn": "BOOLEAN",
@@ -283,3 +285,13 @@ def test_a_union_model_analyzes_without_crashing(project: Project, root) -> None
         "source.core.accounts.customer_id",
     }
     assert model.types["c"] == "VARCHAR"
+
+
+def test_types_of_sum_and_avg_follow_trino_decimal_rules() -> None:
+    result = types("SELECT sum(amt) AS s, avg(amt) AS a, max(amt) AS m, sum(amt + 1) AS u FROM m")
+    assert result == {
+        "s": "DECIMAL(38, 2)",
+        "a": "DECIMAL(18, 2)",
+        "m": "DECIMAL(18, 2)",
+        "u": None,
+    }

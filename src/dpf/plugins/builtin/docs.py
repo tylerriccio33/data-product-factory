@@ -60,7 +60,7 @@ def _placeholders(ctx: GateContext) -> Iterator[Finding]:
                 file=rel,
                 line=number,
                 hint=(
-                    "Replace the example catalog with the real one and delete its TODO note."
+                    "Replace the example catalog with the real one, or delete its TODO note."
                     if index >= own
                     else f"Replace the {PLACEHOLDER} text with the real content."
                 ),
@@ -164,11 +164,13 @@ RULE_DOCS = [
         "DOC006",
         "A scaffold placeholder is still in product.yaml, contract.yaml, the README, or an "
         "example catalog the product consumes",
-        "`dpf init` fills these files with text marked TODO(dpf), including an example source "
-        "catalog. Leaving any of it means the product is not finished. Only that marker counts: "
-        "ordinary prose that mentions TODO does not. Placeholder use cases do not satisfy DOC005.",
-        "Replace each TODO(dpf) text with real content. For the example catalog, write the real "
-        "catalog (or delete the TODO note once the example is real) and replace its fixture.",
+        "`dpf init` fills these files with text marked TODO(dpf). The example source catalog "
+        "it writes is plain, so querying it is fine; a catalog you mark TODO(dpf) yourself is "
+        "reported too. Leaving any of it means the product is not finished. Only that marker "
+        "counts: ordinary prose that mentions TODO does not. Placeholder use cases do not "
+        "satisfy DOC005.",
+        "Replace each TODO(dpf) text with real content. For a catalog you marked, write the "
+        "real catalog (or delete the TODO note once it is real).",
     ),
     RuleDoc("DOC010", "A SQL example in the README doesn't work"),
 ]

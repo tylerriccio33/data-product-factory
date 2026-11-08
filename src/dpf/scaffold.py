@@ -7,9 +7,9 @@ from pathlib import Path
 
 from dpf.errors import FactoryError
 
-# Every placeholder the scaffold leaves in product.yaml, contract.yaml, the README and the example
-# catalog carries this marker. The `docs.coverage` gate reports each one (DOC006), so real prose
-# that merely contains the word TODO is never mistaken for a placeholder.
+# Every placeholder the scaffold leaves in product.yaml, contract.yaml and the README carries
+# this marker. The `docs.coverage` gate reports each one (DOC006), so real prose that merely
+# contains the word TODO is never mistaken for a placeholder.
 PLACEHOLDER = "TODO(dpf)"
 
 EXAMPLE_CATALOG = "example"
@@ -29,7 +29,7 @@ environments:
 """
 
 CATALOG_YAML = """\
-# TODO(dpf) This is an example source catalog. Replace it with the real one, then delete this note.
+# This is an example source catalog. Query it as is, or replace it with your real one.
 # One entry per source table under `tables`. Models read a table as source.<catalog>.<table>, here
 # source.example.orders, and list it in product.yaml under consumes.sources as example.orders.
 #   physical:        the real three-part Trino name

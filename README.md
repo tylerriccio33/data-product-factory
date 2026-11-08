@@ -96,8 +96,8 @@ target/<env>/<product>/         generated bundles (gitignored)
 - There is no way to accept a finding: fix it. `severity: {RULE: warning}` in `factory.yaml` can
   change a rule's severity.
 - `dpf init` fills `product.yaml`, `contract.yaml` and the README with `TODO(dpf)` text, and a new
-  project gets an example catalog and fixture. Every leftover marker is an error (`DOC006`), and
-  so is consuming the example catalog, so `dpf done` stays open until they are real.
+  project gets an example catalog and fixture. Every leftover marker is an error (`DOC006`), so
+  `dpf done` stays open until they are real. The example catalog carries no marker: querying it is fine.
 - `version` is semver. It appears in the manifest, `catalog.json`, the bundle banner, and the
   README.
 

@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from dpf import style
 from dpf.codegen import bundle_dir, bundle_problems
 from dpf.contract_sync import sync_contract
 from dpf.errors import FactoryError
@@ -583,37 +584,53 @@ def build_checklist(project: Project, names: list[str], env: str | None) -> Chec
 # --- Text -------------------------------------------------------------------------------------
 
 
+def _fix_line(hint: str, indent: str) -> str:
+    return f"{indent}{style.paint('fix:', 'cyan', bold=True)} {style.paint(hint, 'green')}"
+
+
 def _finding_lines(item: Item, findings: list[Finding], indent: str) -> list[str]:
     lines: list[str] = []
     last_hint = None
     for finding in findings[:MAX_SHOWN]:
         where = _location(finding) or finding.file or ""
-        head = f"{where} {finding.rule}" if where else finding.rule
+        code = style.rule(finding.rule, finding.severity)
+        head = f"{style.bold(where)} {code}" if where else code
         lines.append(f"{indent}{head}  {finding.message}")
         if finding.hint and finding.hint != last_hint:
-            lines.append(f"{indent}  fix: {finding.hint}")
+            lines.append(_fix_line(finding.hint, f"{indent}  "))
             last_hint = finding.hint
     extra = len(findings) - MAX_SHOWN
     if extra > 0:
         see = f"; run `{item.more}`" if item.more else ""
-        lines.append(f"{indent}+{extra} more{see}")
+        lines.append(style.paint(f"{indent}+{extra} more{see}", "cyan", dim=True))
     return lines
+
+
+def _mark(item: Item) -> str:
+    if item.status == DONE:
+        return style.good("[x]")
+    if item.status == OPEN:
+        return style.bad("[ ]") if item.blocking else style.warn("[ ]")
+    if item.status == BLOCKED:
+        return style.paint("[ ]", dim=True)
+    return style.paint("[-]", dim=True)
 
 
 def render(checklist: Checklist) -> str:
     lines: list[str] = []
     for finding in checklist.load_findings:
-        where = f"{finding.file}: " if finding.file else ""
-        lines.append(f"{where}{finding.rule} {finding.message}")
+        where = f"{style.bold(finding.file)}: " if finding.file else ""
+        lines.append(f"{where}{style.rule(finding.rule, finding.severity)} {finding.message}")
         if finding.hint:
-            lines.append(f"  fix: {finding.hint}")
+            lines.append(_fix_line(finding.hint, "  "))
     for product in checklist.products:
         if lines:
             lines.append("")
         if product.complete:
-            lines.append(f"{product.product}: done")
+            lines.append(f"{style.bold(product.product)}: {style.good('done')}")
         else:
-            lines.append(f"{product.product}: {product.done} of {len(product.counted)} done")
+            progress = f"{product.done} of {len(product.counted)} done"
+            lines.append(f"{style.bold(product.product)}: {progress}")
             lines.append("")
         for item in product.items:
             shown = item.findings if item.status == OPEN else item.warnings
@@ -623,15 +640,18 @@ def render(checklist: Checklist) -> str:
                 lines.append(f"  {item.title}: {item.counts()}")
                 lines.extend(_finding_lines(item, shown, "      "))
                 continue
-            mark = {DONE: "x", OPEN: " ", BLOCKED: " "}.get(item.status, "-")
             detail = item.detail if item.status != OPEN or not shown else item.counts()
-            lines.append(f"  [{mark}] {item.title:<19} {detail}".rstrip())
+            title = item.title.ljust(19)
+            if item.status == BLOCKED:
+                title, detail = style.paint(title, dim=True), style.paint(detail, dim=True)
+            lines.append(f"  {_mark(item)} {title} {detail}".rstrip())
             lines.extend(_finding_lines(item, shown, "        "))
     lines.append("")
     if checklist.complete:
         lines.append(
-            EVERYTHING_RUN + (" No agent review has run." if checklist.stub_review else "")
+            style.good(EVERYTHING_RUN)
+            + (" No agent review has run." if checklist.stub_review else "")
         )
     else:
-        lines.append(f"Next: {checklist.next or 'dpf lint'}")
+        lines.append(f"{style.bold('Next:')} {style.bold(checklist.next or 'dpf lint')}")
     return "\n".join(lines)

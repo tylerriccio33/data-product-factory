@@ -14,7 +14,7 @@ from typing import Annotated
 import typer
 import yaml
 
-from dpf import __version__, inspection, scaffold
+from dpf import __version__, inspection, scaffold, style
 from dpf.checklist import build_checklist, render
 from dpf.codegen import (
     bundle_dir,
@@ -89,7 +89,7 @@ def init(
     else:
         scaffold.init_project(cwd, cwd.name)
         directory = scaffold.new_product(cwd / "products", name)
-        typer.echo(f"Created factory project {cwd.name!r} in {cwd}")
+        typer.echo(f"Created factory project {cwd.name!r} (named after this directory) in {cwd}")
         typer.echo("Created an example source catalog: catalogs/example.yaml, fixtures/example/")
     typer.echo(f"Created {directory}")
     model = os.path.relpath(directory / "models" / f"{name}.sql", cwd)
@@ -109,28 +109,33 @@ def lint(
     """Run every static gate of every plugin over the products."""
     project = load_project()
     names = _known(project, products)
+    fixed = None
     if fix:
-        _fix_style(project, names)
+        fixed = _fix_style(project, names)
         project = load_project()
     run = run_pipeline(project, names, env, set(gate) if gate else None, LINT_SKIPS)
-    report = text_report(run)
     if output:
-        output.write_text(report + "\n")
+        with style.plain():
+            output.write_text(text_report(run, fixed) + "\n")
     else:
-        typer.echo(report)
+        style.echo(text_report(run, fixed))
     raise typer.Exit(run.exit_code)
 
 
-def _fix_style(project: Project, names: list[str]) -> None:
+def _fix_style(project: Project, names: list[str]) -> int:
+    """Rewrite style findings in place; return how many files changed."""
     from dpf.plugins.builtin.fluff import FluffConfig, build_config, fix_sql
 
     config = build_config(project.root, FluffConfig())
+    count = 0
     for name in names:
         for model in project.products[name].models.values():
             fixed = fix_sql(config, model.sql, model.path)
             if fixed != model.sql:
                 (project.root / model.path).write_text(fixed)
-                typer.echo(f"formatted {model.path}", err=True)
+                style.echo(f"{style.good('fixed')} {model.path}", err=True)
+                count += 1
+    return count
 
 
 @app.command("test")
@@ -172,19 +177,31 @@ def run_tests(
     raise typer.Exit(4 if 4 in codes else max(codes))
 
 
+_RUN_COLOR = {"published": "green", "passed": "green", "blocked": "red", "failed": "red"}
+
+
 def _echo_test_report(report, env_name: str) -> None:
-    typer.echo(f"{report.product} on {report.engine} ({env_name}): {report.status.upper()}")
+    status = style.paint(report.status.upper(), _RUN_COLOR.get(report.status, "yellow"), bold=True)
+    style.echo(f"{style.bold(report.product)} on {report.engine} ({env_name}): {status}")
     for run in report.products:
-        typer.echo(f"  {run.product}: {run.status}")
+        color = _RUN_COLOR.get(run.status)
+        style.echo(f"  {run.product}: {style.paint(run.status, color) if color else run.status}")
         for check in run.checks:
-            mark = {"passed": "ok", "failed": "FAIL", "error": "ERROR"}[check.status]
-            typer.echo(f"    [{mark}] {check.id} ({check.severity})")
+            mark, color = {
+                "passed": ("ok", "green"),
+                "failed": ("FAIL", "red"),
+                "error": ("ERROR", "red"),
+            }[check.status]
+            style.echo(f"    [{style.paint(mark, color, bold=True)}] {check.id} ({check.severity})")
         for note in run.notes:
-            typer.echo(f"    approximation: {note}")
+            style.echo(f"    approximation: {note}")
     for issue in report.all_issues:
-        typer.echo(f"{issue.severity.value.upper()} {issue.rule} {issue.product}: {issue.message}")
+        level = style.paint(issue.severity.value.upper(), "red", bold=True)
+        style.echo(f"{level} {issue.rule} {issue.product}: {issue.message}")
     if report.exit_code == 4:
-        typer.echo("Not published: fix the failing checks (`dpf done --explain RUNTIME004`).")
+        style.echo(
+            style.bad("Not published: fix the failing checks (`dpf done --explain RUNTIME004`).")
+        )
 
 
 @app.command()
@@ -301,7 +318,7 @@ def done(
     project = load_project()
     if mode is None:
         checklist = build_checklist(project, _known(project, positional[:1]), env)
-        typer.echo(render(checklist))
+        style.echo(render(checklist))
         raise typer.Exit(checklist.exit_code)
     _inspect(project, mode, positional, explain)
 

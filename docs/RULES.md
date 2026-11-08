@@ -82,7 +82,7 @@ Gates run in registration order (the table's), and a gate whose `needs` did not 
 | DOC003 | docs.coverage | A column or output is undocumented |  |
 | DOC004 | docs.coverage | The README mentions a column that doesn't exist |  |
 | DOC005 | docs.coverage | Too few use cases are declared for this to be a data product |  |
-| DOC006 | docs.coverage | A `TODO(dpf)` scaffold placeholder is left in product.yaml, contract.yaml, the README, or an example catalog the product consumes | Replace it with real content; for the example catalog, write the real one. |
+| DOC006 | docs.coverage | A `TODO(dpf)` scaffold placeholder is left in product.yaml, contract.yaml, the README, or a consumed catalog you marked `TODO(dpf)` | Replace it with real content. |
 | DOC010 | docs.examples | A SQL example in the README doesn't work |  |
 | CONSUMER002 | contract.consumers | A consumer reads a column this contract no longer offers |  |
 | REVIEW001 | review.<rubric> | Agent reviews are not implemented: this step reported nothing |  |

@@ -171,9 +171,7 @@ def test_given_a_new_product_when_following_only_next_then_done_ends_at_exit_zer
     assert len(set(seen)) >= 6
     assert seen[0].startswith("edit products/demo_product/models/demo_product.sql")
     assert any("--fix" in s for s in seen)
-    assert any(
-        "catalogs/example.yaml" in s for s in seen
-    )  # the scaffolded example must be replaced
+    assert not any("catalogs/example.yaml" in s for s in seen)  # querying the example is fine
 
 
 # --- Items: every one can be open and closed --------------------------------------------------

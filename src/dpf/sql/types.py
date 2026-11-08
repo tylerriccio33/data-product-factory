@@ -7,6 +7,7 @@ contract gate turns into "add an explicit CAST", so authors make every published
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 
 from sqlglot import exp
@@ -18,6 +19,7 @@ TableTypes = Callable[[str], dict[str, str | None]]
 INTEGER_TYPES = {"TINYINT", "SMALLINT", "INTEGER", "BIGINT"}
 _BIGINT_FUNCTIONS = (exp.Count, exp.CountIf, exp.ApproxDistinct, exp.DateDiff)
 _SAME_AS_INPUT = (exp.Max, exp.Min)
+_DECIMAL = re.compile(r"^DECIMAL\((\d+), ?(\d+)\)$")
 
 
 def canonical_type(declared: str) -> str:
@@ -45,6 +47,18 @@ def _projection_type(scope: Scope, name: str, tables: TableTypes) -> str | None:
         for projection in expression.selects:
             if projection.alias_or_name == name:
                 return infer_type(scope, projection, tables)
+    return None
+
+
+def _aggregate_type(scope: Scope, node: exp.Sum | exp.Avg, tables: TableTypes) -> str | None:
+    """Trino: SUM(decimal(p,s)) is decimal(38,s), SUM(integer type) is bigint, AVG keeps decimal."""
+    argument = infer_type(scope, node.this, tables)
+    if argument is None:
+        return None
+    if isinstance(node, exp.Sum) and is_integer(argument):
+        return "BIGINT"
+    if match := _DECIMAL.match(argument):
+        return f"DECIMAL(38, {match[2]})" if isinstance(node, exp.Sum) else argument
     return None
 
 
@@ -82,6 +96,8 @@ def infer_type(scope: Scope, node: exp.Expr, tables: TableTypes) -> str | None:
             return "BOOLEAN"
         case exp.LT() | exp.LTE() | exp.Is() | exp.In() | exp.Between() | exp.Like():
             return "BOOLEAN"
+        case exp.Sum() | exp.Avg():
+            return _aggregate_type(scope, node, tables)
         case _ if isinstance(node, _BIGINT_FUNCTIONS):
             return "BIGINT"
         case _ if isinstance(node, _SAME_AS_INPUT):
